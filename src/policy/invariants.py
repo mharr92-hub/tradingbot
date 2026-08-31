@@ -32,6 +32,7 @@ class V2Invariants:
     liquidation_alone_never_triggers: bool
     live_execution: bool
     paper_only: bool
+    stack: str
     raw: dict[str, Any]
 
 
@@ -52,7 +53,7 @@ def load_invariants(path: Path | str | None = None) -> V2Invariants:
     block = cfg.get("invariants", cfg) if isinstance(cfg.get("invariants", cfg), dict) else {}
     gates = block.get(
         "mandatory_gates",
-        ["htf", "confirmation_1", "confirmation_2", "liquidation_flip", "net_basket_rr", "structural_sl", "data_quality"],
+        ["htf", "confirmation_15m", "liquidation_flip", "net_basket_rr", "structural_sl", "data_quality"],
     )
     return V2Invariants(
         direction_policy=bool(block.get("direction_policy", True)),
@@ -72,6 +73,7 @@ def load_invariants(path: Path | str | None = None) -> V2Invariants:
         liquidation_alone_never_triggers=bool(block.get("liquidation_alone_never_triggers", True)),
         live_execution=bool(cfg.get("live_execution", False)),
         paper_only=bool(cfg.get("paper_only", True)),
+        stack=str(cfg.get("stack") or "htf_1h_exec_15m"),
         raw=cfg,
     )
 

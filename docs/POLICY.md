@@ -15,7 +15,11 @@ Confidence cannot relax these flags (`config/v2.yaml` invariants).
 
 ## V2 mandatory AND (every trade)
 
-HTF alignment **and** confirmation #1 (15m structure) **and** confirmation #2 (5m execution, independent info) **and** liquidation **flip** (not magnitude alone) **and** net weighted basket RR **> 3.0 after** fees/slippage/funding **and** structural SL before entry **and** data-quality pass.
+On the default stack (`htf_1h_exec_15m` in `config/v2.yaml`): 1h trend alignment **and** 15m trade (structural confirmation **and** execution trigger; C1+C2 collapsed onto `confirmation_15m_ok`) **and** liquidation **flip** (not magnitude alone) **and** net weighted basket RR **> 3.0 after** fees/slippage/funding **and** structural SL before entry **and** data-quality pass.
+
+4h is a **regime filter only** (BTC 4h+1h hard gate unchanged). 5m is **not** a mandatory gate (optional fill/chase). Missing 5m must not block a valid 1h/15m setup.
+
+Sibling `stack: v2_5m` keeps the original 4h/1h/15m/5m machine (5m remains a gate) for ablation.
 
 Missing any gate = NO TRADE with `RejectionReason` (`src/policy/rejection.py`).
 
@@ -25,7 +29,7 @@ Liquidation alone never triggers. Sequence is a chronological state machine; out
 
 `REGIME → POSITIONING → FORCED FLOW/STRUCTURE → TRIGGER → RISK/EXECUTION`
 
-Timeframes (do not mix unless a later ablation proves it): Execution 5m, Confirmation 15m, Trend 1h, Regime 4h.
+Timeframes (default `htf_1h_exec_15m`; do not invent extra strategies): 4h regime **filter**, 1h **trend**, 15m **the trade**, 5m optional fill/chase. Sibling `v2_5m` is the original 4h/1h/15m/5m machine for ablation.
 
 5m/15m squeeze / volatility expansion is **timing only**, not the source of alpha.
 
@@ -44,7 +48,7 @@ State machines: see `docs/RESEARCH.md`.
 
 | Module | Existed? | Gated decisions before this PR? | Now |
 | --- | --- | --- | --- |
-| BTC/ETH 1h/4h candles + `cross_asset` | Yes | 30% of a HYPE composite | Hard `BTC_UP/CHOP/DOWN` + V2 HTF |
+| BTC/ETH 1h/4h candles + `cross_asset` | Yes | 30% of a HYPE composite | Hard `BTC_UP/CHOP/DOWN` + 1h trend (4h filter) |
 | Direction policy | PR #1 | Engine + paper | Unchanged and still hard |
 | X_SIGNAL crowding AND | PR #1 | Alt shorts | **Superseded** as a standalone: crowding remains a component; liquidation **flip** is mandatory |
 | Liquidation collector | Yes | Collection only; not an entry | Adaptive percentile/z /OI /volume + location + reclaim/reject flip. Missing liq ≠ 0 |

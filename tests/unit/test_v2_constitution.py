@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 
 from src.execution.engine import Engine, ExecutionRejected, RiskDecision
+from src.policy.invariants import load_invariants, load_v2_config
 from src.policy.language import contains_forbidden_language, sanitize_text
 from src.policy.rejection import RejectionReason
 from src.research.books.alt_short import check_alt_short
@@ -15,9 +16,9 @@ from src.research.books.hype_long import check_hype_long
 from src.v2.evaluate import evaluate_v2
 from src.v2.ladder import entry_weights, reject_sl_widen, stop_would_widen
 from src.v2.liquidation import evaluate_liquidation, liquidation_alone_is_not_enough
-from src.v2.research import classify_recommendation
+from src.v2.research import ablation_table, classify_recommendation
 from tests.unit.test_execution import risk, signal
-from tests.unit.v2_fixtures import START, v2_long_snap, v2_short_snap
+from tests.unit.v2_fixtures import START, missing_5m, v2_long_snap, v2_short_snap
 
 
 def test_btc_long_ok() -> None:
@@ -204,3 +205,52 @@ def test_recommendation_never_small_live_from_in_sample_pf() -> None:
     )
     assert rec in {"RESEARCH_MORE", "REJECT"}
     assert rec != "SMALL_LIVE_READY"
+
+
+def test_default_stack_is_htf_1h_exec_15m() -> None:
+    cfg = load_v2_config()
+    invariants = load_invariants()
+    assert cfg["stack"] == "htf_1h_exec_15m"
+    assert invariants.stack == "htf_1h_exec_15m"
+    assert invariants.live_execution is False
+    assert "confirmation_2" not in invariants.mandatory_gates
+    assert "confirmation_15m" in invariants.mandatory_gates
+    candidate = evaluate_v2(v2_long_snap("BTC"), book="BTC_LONG", enabled=True)
+    assert candidate.eligible
+    assert candidate.extra.get("stack") == "htf_1h_exec_15m"
+    assert candidate.c2_type == "15m_execution_collapsed"
+
+
+def test_missing_5m_does_not_reject_htf_1h_exec_15m() -> None:
+    snap = missing_5m(v2_long_snap("BTC"))
+    candidate = evaluate_v2(snap, book="BTC_LONG", enabled=True, stack="htf_1h_exec_15m")
+    assert candidate.eligible
+    assert candidate.rejection_reason is RejectionReason.ELIGIBLE
+    assert candidate.c2_type == "15m_execution_collapsed"
+
+
+def test_missing_5m_still_rejects_v2_5m() -> None:
+    snap = missing_5m(v2_long_snap("BTC"))
+    candidate = evaluate_v2(snap, book="BTC_LONG", enabled=True, stack="v2_5m")
+    assert not candidate.eligible
+    assert candidate.rejection_reason in {
+        RejectionReason.NO_TRADE_CONFIRMATION_2,
+        RejectionReason.NO_TRADE_OUT_OF_ORDER,
+        RejectionReason.NO_TRADE_DATA_STALE,
+    }
+
+
+def test_ablation_1h_15m_with_flip_vs_without_flip() -> None:
+    with_flip = v2_long_snap("BTC")
+    without_flip = v2_long_snap(
+        "BTC",
+        liquidation_flip=False,
+        absorption_reclaim=False,
+        liq_location=None,
+    )
+    table = ablation_table([with_flip, without_flip])
+    assert table["htf_1h_exec_15m_with_flip"]["eligible_n"] == 1
+    assert table["htf_1h_exec_15m_without_flip"]["eligible_n"] > table["htf_1h_exec_15m_with_flip"]["eligible_n"]
+    assert table["htf_1h_exec_15m_without_flip"]["require_flip"] is False
+    default = evaluate_v2(without_flip, book="BTC_LONG", enabled=True)
+    assert default.rejection_reason is RejectionReason.NO_TRADE_NO_LIQUIDATION_FLIP

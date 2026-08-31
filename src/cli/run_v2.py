@@ -13,7 +13,7 @@ from ..v2.research import report_to_dict, run_v2_research
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="V2 paper research: books vs REJECTED_GENERIC, liq study, ablation (no live orders)"
+        description="V2 paper research: books vs REJECTED_GENERIC, 1h+15m with/without flip ablation (no live orders)"
     )
     parser.add_argument("--db-path", default=str(DEFAULT_DB_PATH))
     parser.add_argument("--inject-quality", action="store_true")

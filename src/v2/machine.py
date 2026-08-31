@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from ..policy.rejection import RejectionReason
+from .stacks import STACK_HTF_1H_EXEC_15M, STACK_V2_5M
 
 
 class LongState(str, Enum):
@@ -33,7 +34,7 @@ class ShortState(str, Enum):
     CLOSED = "CLOSED"
 
 
-LONG_ORDER: tuple[str, ...] = (
+LONG_ORDER_V2_5M: tuple[str, ...] = (
     "htf",
     "long_liquidation",
     "absorption_reclaim",
@@ -41,7 +42,7 @@ LONG_ORDER: tuple[str, ...] = (
     "confirmation_5m",
     "validate_rr",
 )
-SHORT_ORDER: tuple[str, ...] = (
+SHORT_ORDER_V2_5M: tuple[str, ...] = (
     "htf",
     "short_squeeze",
     "short_liquidation",
@@ -50,6 +51,24 @@ SHORT_ORDER: tuple[str, ...] = (
     "confirmation_5m",
     "validate_rr",
 )
+LONG_ORDER_15M: tuple[str, ...] = (
+    "htf",
+    "long_liquidation",
+    "absorption_reclaim",
+    "confirmation_15m",
+    "validate_rr",
+)
+SHORT_ORDER_15M: tuple[str, ...] = (
+    "htf",
+    "short_squeeze",
+    "short_liquidation",
+    "exhaustion_rejection",
+    "confirmation_15m",
+    "validate_rr",
+)
+# Back-compat aliases for the v2_5m sibling.
+LONG_ORDER = LONG_ORDER_V2_5M
+SHORT_ORDER = SHORT_ORDER_V2_5M
 
 LONG_STATE_FOR_EVENT = {
     "htf": LongState.WAIT_LONG_LIQUIDATION,
@@ -66,6 +85,21 @@ SHORT_STATE_FOR_EVENT = {
     "exhaustion_rejection": ShortState.WAIT_15M_CONFIRMATION,
     "confirmation_15m": ShortState.WAIT_5M_TRIGGER,
     "confirmation_5m": ShortState.VALIDATE_RISK_RR,
+    "validate_rr": ShortState.PLACE_ENTRY_LADDER,
+}
+LONG_STATE_FOR_EVENT_15M = {
+    "htf": LongState.WAIT_LONG_LIQUIDATION,
+    "long_liquidation": LongState.WAIT_ABSORPTION_RECLAIM,
+    "absorption_reclaim": LongState.WAIT_15M_CONFIRMATION,
+    "confirmation_15m": LongState.VALIDATE_RISK_RR,
+    "validate_rr": LongState.PLACE_ENTRY_LADDER,
+}
+SHORT_STATE_FOR_EVENT_15M = {
+    "htf": ShortState.WAIT_SHORT_SQUEEZE,
+    "short_squeeze": ShortState.WAIT_SHORT_LIQUIDATIONS,
+    "short_liquidation": ShortState.WAIT_EXHAUSTION_REJECTION,
+    "exhaustion_rejection": ShortState.WAIT_15M_CONFIRMATION,
+    "confirmation_15m": ShortState.VALIDATE_RISK_RR,
     "validate_rr": ShortState.PLACE_ENTRY_LADDER,
 }
 
@@ -88,16 +122,17 @@ class SetupMachine:
 
     side: str
     state: str
+    stack: str = STACK_HTF_1H_EXEC_15M
     last_event_ts_ms: int | None = None
     last_kind: str | None = None
     history: list[tuple[str, int]] = field(default_factory=list)
     rejection: RejectionReason | None = None
 
     @classmethod
-    def start(cls, side: str) -> SetupMachine:
+    def start(cls, side: str, *, stack: str = STACK_HTF_1H_EXEC_15M) -> SetupMachine:
         side_key = side.lower()
         initial = LongState.WAIT_HTF_BULL.value if side_key == "long" else ShortState.WAIT_HTF_BEAR.value
-        return cls(side=side_key, state=initial)
+        return cls(side=side_key, state=initial, stack=stack)
 
     def reset(self, *, reason: RejectionReason = RejectionReason.NO_TRADE_SETUP_EXPIRED) -> None:
         self.state = (
@@ -118,7 +153,7 @@ class SetupMachine:
     ) -> RejectionReason | None:
         """Advance if ``kind`` is the next chronological event. Otherwise RESET."""
 
-        order = LONG_ORDER if self.side == "long" else SHORT_ORDER
+        order = _order_for(self.side, self.stack)
         expected = _expected_kind(self.history, order)
         clock = now_ms if now_ms is not None else timestamp_ms
 
@@ -138,7 +173,7 @@ class SetupMachine:
         self.history.append((kind, timestamp_ms))
         self.last_event_ts_ms = timestamp_ms
         self.last_kind = kind
-        mapping = LONG_STATE_FOR_EVENT if self.side == "long" else SHORT_STATE_FOR_EVENT
+        mapping = _state_map_for(self.side, self.stack)
         self.state = mapping[kind].value
         self.rejection = None
         return None
@@ -159,15 +194,30 @@ def replay_events(
     *,
     expiration_ms: dict[str, int],
     now_ms: int | None = None,
+    stack: str = STACK_HTF_1H_EXEC_15M,
 ) -> SetupMachine:
     """Replay timestamped events. Any violation resets the machine."""
 
-    machine = SetupMachine.start(side)
+    machine = SetupMachine.start(side, stack=stack)
     for kind, timestamp_ms in events:
         machine.observe(kind, timestamp_ms, expiration_ms=expiration_ms, now_ms=now_ms)
         if machine.rejection is not None:
             return machine
     return machine
+
+
+def _order_for(side: str, stack: str) -> tuple[str, ...]:
+    fifteen = stack != STACK_V2_5M
+    if side == "long":
+        return LONG_ORDER_15M if fifteen else LONG_ORDER_V2_5M
+    return SHORT_ORDER_15M if fifteen else SHORT_ORDER_V2_5M
+
+
+def _state_map_for(side: str, stack: str) -> dict[str, LongState | ShortState]:
+    fifteen = stack != STACK_V2_5M
+    if side == "long":
+        return LONG_STATE_FOR_EVENT_15M if fifteen else LONG_STATE_FOR_EVENT
+    return SHORT_STATE_FOR_EVENT_15M if fifteen else SHORT_STATE_FOR_EVENT
 
 
 def _expected_kind(history: list[tuple[str, int]], order: tuple[str, ...]) -> str:

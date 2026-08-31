@@ -38,6 +38,7 @@ def render(data: DashboardData | None = None) -> None:
             "tp_rungs": invariants.tp_rungs,
             "missing_liq_is_not_zero": invariants.missing_liq_is_not_zero,
             "mandatory_gates": ", ".join(invariants.mandatory_gates),
+            "stack": invariants.stack,
         },
         "V2 config is unavailable.",
     )

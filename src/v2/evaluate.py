@@ -35,6 +35,7 @@ from .models import (
     empty_liquidation,
     new_trade_id,
 )
+from .stacks import STACK_HTF_1H_EXEC_15M, STACK_V2_5M, five_m_is_mandatory, resolve_stack
 from .util import get, optional_decimal, optional_float, optional_int
 
 BOOK_FOR_ASSET = {
@@ -50,8 +51,14 @@ def evaluate_v2(
     book: BookId | str | None = None,
     enabled: bool = True,
     v2_cfg: dict[str, Any] | None = None,
+    stack: str | None = None,
+    require_flip: bool | None = None,
 ) -> TradeCandidate:
-    """Produce an auditable candidate. Missing any gate → explicit rejection_reason."""
+    """Produce an auditable candidate. Missing any gate → explicit rejection_reason.
+
+    ``require_flip=False`` is research ablation only (generic 1h+15m trend). Default books
+    always require the liquidation flip. Live stays OFF.
+    """
 
     invariants = load_invariants()
     cannot_relax_with_confidence(invariants, confidence=optional_float(get(snap, "confidence_score", None)))
@@ -60,8 +67,11 @@ def evaluate_v2(
     intended_side = _intended_side(asset, book)
     resolved_book = _book(book, asset)
     btc_regime = _btc_regime(snap)
+    resolved_stack = resolve_stack(snap, v2, explicit=stack)
+    flip_required = True if require_flip is None else bool(require_flip)
 
     candidate = _blank(asset, intended_side, resolved_book, snap)
+    candidate.extra.update({"stack": resolved_stack, "require_flip": flip_required})
 
     if bool(get(snap, "martingale", False)) or bool(get(snap, "add_to_loser", False)):
         return _reject(candidate, RejectionReason.NO_TRADE_MARTINGALE, snap, extra={"note": "no martingale"})
@@ -140,11 +150,11 @@ def evaluate_v2(
     if _data_stale(snap, v2):
         return _reject(candidate, RejectionReason.NO_TRADE_DATA_STALE, snap, missing=_stale_fields(snap))
 
-    htf_ok, htf_reason, htf_meta = htf_alignment(snap, intended_side)
+    htf_ok, htf_reason, htf_meta = htf_alignment(snap, intended_side, stack=resolved_stack)
     candidate.regime_4h = str(htf_meta.get("regime_4h"))
     candidate.trend_1h = str(htf_meta.get("trend_1h"))
     if not htf_ok and htf_reason is not None:
-        return _reject(candidate, htf_reason, snap, extra={"htf": htf_meta})
+        return _reject(candidate, htf_reason, snap, extra={"htf": htf_meta, "stack": resolved_stack})
 
     liq = evaluate_liquidation(snap, side=intended_side, cfg=v2)
     candidate.liquidation = liq
@@ -154,7 +164,7 @@ def evaluate_v2(
         return _reject(candidate, RejectionReason.NO_TRADE_DATA_STALE, snap, missing=("liq_stale",))
     if "liq_missing_treated_as_zero" in liq.missing:
         return _reject(candidate, RejectionReason.NO_TRADE_DATA_STALE, snap, missing=("missing_liq_not_zero",))
-    if liquidation_alone_is_not_enough(liq) or not liq.flip:
+    if flip_required and (liquidation_alone_is_not_enough(liq) or not liq.flip):
         return _reject(candidate, RejectionReason.NO_TRADE_NO_LIQUIDATION_FLIP, snap)
 
     c1_ok, c1_type = confirmation_1(snap, intended_side, cfg)
@@ -163,20 +173,27 @@ def evaluate_v2(
     if not c1_ok:
         return _reject(candidate, RejectionReason.NO_TRADE_CONFIRMATION_1, snap)
 
-    c2_ok, c2_type = confirmation_2(snap, intended_side, cfg)
-    candidate.c2_type = c2_type
-    candidate.c2_pass = c2_ok
-    if not c2_ok:
-        return _reject(candidate, RejectionReason.NO_TRADE_CONFIRMATION_2, snap)
+    if five_m_is_mandatory(resolved_stack):
+        c2_ok, c2_type = confirmation_2(snap, intended_side, cfg)
+        candidate.c2_type = c2_type
+        candidate.c2_pass = c2_ok
+        if not c2_ok:
+            return _reject(candidate, RejectionReason.NO_TRADE_CONFIRMATION_2, snap)
+    else:
+        # C1+C2 collapse onto 15m. 5m is optional fill/chase and must not block.
+        candidate.c2_type = "15m_execution_collapsed"
+        candidate.c2_pass = c1_ok
 
     expiration = {
         str(key): int(value)
         for key, value in (v2.get("setup_expiration_ms") or {}).items()
     } or {"liquidation": 14_400_000, "confirmation": 7_200_000, "trigger": 1_800_000, "pending_entry": 900_000}
-    events = _event_timeline(snap, intended_side)
+    events = _event_timeline(snap, intended_side, stack=resolved_stack)
     if events is None:
         return _reject(candidate, RejectionReason.NO_TRADE_OUT_OF_ORDER, snap, extra={"events": "missing_timestamps"})
-    machine = replay_events(intended_side, events, expiration_ms=expiration, now_ms=_now(snap))
+    machine = replay_events(
+        intended_side, events, expiration_ms=expiration, now_ms=_now(snap), stack=resolved_stack
+    )
     candidate.state = machine.state
     if machine.rejection is not None:
         return _reject(candidate, machine.rejection, snap, extra={"state": machine.state})
@@ -237,6 +254,8 @@ def evaluate_v2(
             "x_signal_active": intended_side == "short",
             "paper_only": True,
             "live_execution": False,
+            "stack": resolved_stack,
+            "require_flip": flip_required,
             "framing": "candidate/edge/EV",
             "language": sanitize_text("candidate edge EV"),
         }
@@ -290,10 +309,14 @@ def evaluate_book(
     cfg: Any = None,
     *,
     enabled: bool = True,
+    stack: str | None = None,
+    require_flip: bool | None = None,
 ) -> SignalDecision:
     """Book entrypoint used by BTC_LONG / HYPE_LONG / ALT_SHORT."""
 
-    candidate = evaluate_v2(snap, cfg=cfg, book=book, enabled=enabled)
+    candidate = evaluate_v2(
+        snap, cfg=cfg, book=book, enabled=enabled, stack=stack, require_flip=require_flip
+    )
     return candidate_to_signal(candidate, snap, cfg)
 
 
@@ -449,8 +472,11 @@ def _stale_fields(snap: Any) -> tuple[str, ...]:
     return tuple(fields)
 
 
-def _event_timeline(snap: Any, side: str) -> list[tuple[str, int]] | None:
-    """Build strictly-increasing event timestamps. Missing timestamps fail closed."""
+def _event_timeline(snap: Any, side: str, *, stack: str = STACK_HTF_1H_EXEC_15M) -> list[tuple[str, int]] | None:
+    """Build strictly-increasing event timestamps. Missing timestamps fail closed.
+
+    Default stack does not require a 5m ``c2_ts``. Sibling ``v2_5m`` still does.
+    """
 
     ts = _now(snap) or 0
     def _ts(key: str, fallback_offset: int) -> int | None:
@@ -461,15 +487,17 @@ def _event_timeline(snap: Any, side: str) -> list[tuple[str, int]] | None:
             return ts + fallback_offset
         return None
 
+    need_5m = stack == STACK_V2_5M
     if side == "long":
         spec = [
             ("htf", "htf_ts", 0),
             ("long_liquidation", "liq_ts", 1),
             ("absorption_reclaim", "reclaim_ts", 2),
             ("confirmation_15m", "c1_ts", 3),
-            ("confirmation_5m", "c2_ts", 4),
-            ("validate_rr", "rr_ts", 5),
         ]
+        if need_5m:
+            spec.append(("confirmation_5m", "c2_ts", 4))
+        spec.append(("validate_rr", "rr_ts", 5 if need_5m else 4))
     else:
         spec = [
             ("htf", "htf_ts", 0),
@@ -477,9 +505,10 @@ def _event_timeline(snap: Any, side: str) -> list[tuple[str, int]] | None:
             ("short_liquidation", "liq_ts", 2),
             ("exhaustion_rejection", "reject_ts", 3),
             ("confirmation_15m", "c1_ts", 4),
-            ("confirmation_5m", "c2_ts", 5),
-            ("validate_rr", "rr_ts", 6),
         ]
+        if need_5m:
+            spec.append(("confirmation_5m", "c2_ts", 5))
+        spec.append(("validate_rr", "rr_ts", 6 if need_5m else 5))
     events: list[tuple[str, int]] = []
     for kind, key, offset in spec:
         stamp = _ts(key, offset)

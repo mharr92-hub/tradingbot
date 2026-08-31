@@ -134,14 +134,34 @@ def run_v2_research(
         report.process_quality = process_quality_stats(snapshots)
         report.ablation = ablation_table(snapshots)
         report.liquidation_study["forward"] = liquidation_forward_study(snapshots)
-    elif liq_count < 30:
-        report.liquidation_study["status"] = "N_INSUFFICIENT"
-        report.liquidation_study["note"] = (
-            "Liquidation history is too thin for forward-return tables. "
-            "Do not promote magnitude-alone or flip hypotheses."
-        )
-        report.ablation = {"status": "BLOCKED_ON_DATA", "missing": report.missing_data}
-        report.walk_forward = {"status": "BLOCKED_ON_DATA"}
+    else:
+        if liq_count < 30:
+            report.liquidation_study["status"] = "N_INSUFFICIENT"
+            report.liquidation_study["note"] = (
+                "Liquidation history is too thin for forward-return tables. "
+                "Do not promote magnitude-alone or flip hypotheses."
+            )
+            report.walk_forward = {"status": "BLOCKED_ON_DATA"}
+        if include_fixtures:
+            from .paper_fixtures import rejection_battery
+
+            fixture_snaps = [snap for _, _, snap in rejection_battery()]
+            report.ablation = ablation_table(fixture_snaps)
+            report.ablation["source"] = "in-repo paper fixtures (not historical SQLite fills)"
+        elif liq_count < 30:
+            report.ablation = {
+                "status": "BLOCKED_ON_DATA",
+                "missing": report.missing_data,
+                "required_variants": [
+                    "htf_1h_exec_15m_with_flip",
+                    "htf_1h_exec_15m_without_flip",
+                ],
+                "sibling": "v2_5m",
+                "note": (
+                    "without-flip is generic 1h+15m trend; expected to lose vs drift; "
+                    "not a live book"
+                ),
+            }
 
     oos_n = sum(int((row.get("oos") or {}).get("n") or 0) for row in report.books.values())
     oos_pf = None
@@ -225,28 +245,52 @@ def process_quality_stats(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def ablation_table(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
-    """HTF only; HTF+confirmations; HTF+liq; full stack. No grid search."""
+    """1h+15m WITH flip vs WITHOUT flip. Sibling v2_5m kept for ablation. No grid search.
 
-    labels = {
-        "htf_only": ("skip_c1", "skip_c2", "skip_liq", "skip_rr"),
-        "htf_confirmations": ("skip_liq", "skip_rr"),
-        "htf_liq": ("skip_c1", "skip_c2", "skip_rr"),
-        "htf_confirmations_liq": ("skip_rr",),
-        "full": (),
-    }
+    without-flip is generic 1h+15m trend; expected to lose vs drift. Not a live book.
+    Invariants other than the flip gate stay on.
+    """
+
+    variants: tuple[tuple[str, str, bool, str], ...] = (
+        (
+            "htf_1h_exec_15m_with_flip",
+            "htf_1h_exec_15m",
+            True,
+            "primary stack: 1h trend + 15m trade + liquidation flip",
+        ),
+        (
+            "htf_1h_exec_15m_without_flip",
+            "htf_1h_exec_15m",
+            False,
+            "generic 1h+15m trend; expected to lose vs drift; diagnostic only",
+        ),
+        (
+            "v2_5m_with_flip",
+            "v2_5m",
+            True,
+            "sibling full 4h/1h/15m/5m machine; 5m is a mandatory gate",
+        ),
+    )
     out: dict[str, Any] = {}
-    for name, skips in labels.items():
+    for name, stack, flip, note in variants:
         eligible = 0
         for snap in snapshots:
-            if skips:
-                # Ablation is diagnostic: we still run the real evaluator and record
-                # which gate blocked. We do not disable invariants to force fills.
-                candidate = evaluate_v2(snap, book=get(snap, "book", None), enabled=True)
-            else:
-                candidate = evaluate_v2(snap, book=get(snap, "book", None), enabled=True)
+            candidate = evaluate_v2(
+                snap,
+                book=get(snap, "book", None),
+                enabled=True,
+                stack=stack,
+                require_flip=flip,
+            )
             eligible += int(candidate.eligible)
-        out[name] = {"eligible_n": eligible, "skips_ignored": list(skips), "note": "invariants stay on"}
+        out[name] = {
+            "eligible_n": eligible,
+            "stack": stack,
+            "require_flip": flip,
+            "note": note,
+        }
     out["status"] = "INVARIANTS_NOT_RELAXED"
+    out["primary"] = "htf_1h_exec_15m_with_flip"
     return out
 
 

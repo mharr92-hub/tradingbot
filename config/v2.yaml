@@ -7,13 +7,15 @@ live_execution: false
 require_evidence_before_live: true
 recommendation_default: RESEARCH_MORE
 
+# Default for new runs. Sibling `v2_5m` is the original 4h/1h/15m/5m machine (ablation only).
+stack: htf_1h_exec_15m
+
 invariants:
   # strategic — config-flagged; code refuses to disable these via confidence
   direction_policy: true
   mandatory_gates:
-    - htf
-    - confirmation_1
-    - confirmation_2
+    - htf                 # 1h trend on default stack; 4h+1h on v2_5m. BTC 4h regime gate is separate.
+    - confirmation_15m    # THE TRADE on default (C1+C2 collapsed). 15m C1 on v2_5m.
     - liquidation_flip
     - net_basket_rr
     - structural_sl
@@ -33,10 +35,25 @@ invariants:
   liquidation_alone_never_triggers: true
 
 timeframes:
-  regime: 4h
-  trend: 1h
-  confirmation_1: 15m
-  confirmation_2: 5m
+  regime: 4h              # FILTER only on htf_1h_exec_15m (BTC regime hard gate unchanged)
+  trend: 1h               # long needs 1h bull; short needs 1h bear
+  trade: 15m              # default stack: structural confirmation AND execution trigger
+  fill_chase: 5m          # optional on default; mandatory gate only on stack v2_5m
+  confirmation_1: 15m     # v2_5m sibling
+  confirmation_2: 5m      # v2_5m sibling
+
+stacks:
+  htf_1h_exec_15m:
+    regime_4h: filter_only
+    trend: 1h
+    trade: 15m
+    five_m: optional_fill_chase
+  v2_5m:
+    regime: 4h
+    trend: 1h
+    confirmation_1: 15m
+    confirmation_2: 5m
+    five_m: mandatory_gate
 
 htf:
   long_requires_1h_bullish: true

@@ -127,6 +127,19 @@ def v2_short_snap(asset: str = "SOL", **overrides: Any) -> dict[str, Any]:
     return snap
 
 
+def missing_5m(snap: dict[str, Any]) -> dict[str, Any]:
+    """Strip 5m fields. Default stack must still trade; ``v2_5m`` must reject."""
+
+    out = dict(snap)
+    out["five_m_available"] = False
+    out["c2_ts"] = None
+    out["squeeze_released_up"] = False
+    out["squeeze_released"] = False
+    out["execution_5m"] = False
+    out["run_pct_5m"] = None
+    return out
+
+
 def rejection_battery() -> list[tuple[str, str, dict[str, Any]]]:
     """Labeled fixture cases for a rejection-reason histogram. Not a backtest."""
 

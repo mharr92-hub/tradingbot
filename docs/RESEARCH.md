@@ -2,7 +2,7 @@
 
 Paper / Python backtest candidates. Not live trading. Books are **OFF** unless you pass `--book` / `--all`.
 
-V2 does **not** discard the three books. It adds mandatory chronological gates (HTF, C1, C2, liquidation **flip**, RR>3, structural SL, data quality) on top of the locked direction policy.
+V2 does **not** discard the three books. Default stack `htf_1h_exec_15m`: 4h regime filter, 1h trend, 15m the trade (C1+C2 collapsed), 5m optional. Sibling `v2_5m` keeps the original 4h/1h/15m/5m machine. Liquidation **flip**, RR>3, structural SL, data quality, and direction policy stay mandatory.
 
 ## How to run
 
@@ -26,19 +26,22 @@ Fail-closed: missing spread / slippage / funding / liquidation / OI / L2 → no 
 
 ## State machines
 
-BTC/HYPE LONG: `WAIT_HTF_BULL → WAIT_LONG_LIQUIDATION → WAIT_ABSORPTION_RECLAIM → WAIT_15M_CONFIRMATION → WAIT_5M_TRIGGER → VALIDATE_RISK_RR → PLACE_ENTRY_LADDER → MANAGE_POSITION → CLOSED`
+Default (`htf_1h_exec_15m`) BTC/HYPE LONG: `WAIT_HTF_BULL → WAIT_LONG_LIQUIDATION → WAIT_ABSORPTION_RECLAIM → WAIT_15M_CONFIRMATION → VALIDATE_RISK_RR → PLACE_ENTRY_LADDER → MANAGE_POSITION → CLOSED`
 
-ALT SHORT: `WAIT_HTF_BEAR → WAIT_SHORT_SQUEEZE → WAIT_SHORT_LIQUIDATIONS → WAIT_EXHAUSTION_REJECTION → WAIT_15M_CONFIRMATION → WAIT_5M_TRIGGER → VALIDATE_RISK_RR → PLACE_ENTRY_LADDER → MANAGE_POSITION → CLOSED`
+Default ALT SHORT: `WAIT_HTF_BEAR → WAIT_SHORT_SQUEEZE → WAIT_SHORT_LIQUIDATIONS → WAIT_EXHAUSTION_REJECTION → WAIT_15M_CONFIRMATION → VALIDATE_RISK_RR → PLACE_ENTRY_LADDER → MANAGE_POSITION → CLOSED`
+
+Sibling `v2_5m` inserts `WAIT_5M_TRIGGER` after 15m (5m is a mandatory gate there). Missing 5m must not block the default stack.
 
 Out-of-order or stale liquidation/confirm/trigger/pending → RESET. Liquidation magnitude alone never reaches `PLACE_ENTRY_LADDER`.
 
 ## Book A — BTC_LONG
 
-Hypothesis: 4h must not strongly contradict long **and** 1h bullish; then long-liq flush near support → absorption/reclaim → C1+C2 → ladder. Squeeze/rvol = trigger only.
+Hypothesis: 4h BTC regime filter **and** 1h bullish; then long-liq flush near support → absorption/reclaim → 15m structure **is** the trade. Squeeze/rvol = optional 5m timing only.
 
 - Direction: long only. Flat in CHOP/DOWN/UNKNOWN (permission matrix) and when V2 AND fails.
 - Benchmark: BTC buy-and-hold, unconditional drift, random entries, MA/trend hold, after costs.
 - Falsification: cannot beat buy-and-hold + random after costs on OOS with reported N; or depends on squeeze or liq magnitude as the alpha source.
+- Ablation (required): `htf_1h_exec_15m` **with** flip vs **without** flip. Without-flip is generic 1h+15m trend; expected to lose vs drift. Not a live book.
 
 ## Book B — HYPE_LONG
 
@@ -52,7 +55,7 @@ Same long stack, **hard-gated by real BTC regime** (not HYPE 4h reused as BTC).
 
 Universe: Hyperliquid cryptos **except** BTC, HYPE, ETH. Short only.
 
-X_SIGNAL crowding (OI/funding + RS/BTC_DOWN + failed 1h + quality) is still required as a **component**. V2 **supersedes** crowding-only: add HTF bear, squeeze/exhaustion, **short-liq flip**, 15m C1, 5m C2, structural SL, net basket R>3.
+X_SIGNAL crowding (OI/funding + RS/BTC_DOWN + failed 1h + quality) is still required as a **component**. V2 **supersedes** crowding-only: add 1h bear, squeeze/exhaustion, **short-liq flip**, 15m trade, structural SL, net basket R>3. Sibling `v2_5m` still requires 5m C2.
 
 Illiquid names fail closed (min volume/OI/depth/spread/slippage).
 
