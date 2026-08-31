@@ -1,7 +1,7 @@
 //@version=5
 // BTC long — stack htf_1h_exec_15m (price/volume only).
 // Paper research. No live orders. No webhook. No liquidation/OI/funding.
-// Paste onto a BTC 15m chart. ETH is NO TRADE. Long only.
+// Paste onto a BTC 15m chart. ETH is NO TRADE. Long only. No BTC shorts.
 strategy(
      title="BTC Long 1h-trend / 15m-trade",
      shorttitle="BTC_1h15m",
@@ -10,19 +10,20 @@ strategy(
      calc_on_every_tick=false,
      pyramiding=0,
      commission_type=strategy.commission.percent,
-     commission_value=0.045,
+     commission_value=input.float(0.045, "commission_pct", minval=0.0, step=0.001),
+     slippage=input.int(0, "slippage_ticks", minval=0),
      default_qty_type=strategy.percent_of_equity,
      default_qty_value=1,
-     initial_capital=10000,
-     slippage=0)
+     initial_capital=10000)
 
-// Frozen to config/v2.yaml stack htf_1h_exec_15m + parameters.json
-string STACK = "htf_1h_exec_15m"
-string TREND_TF = "60"
-int EMA_FAST = 20
-int EMA_SLOW = 50
+// Frozen to config/v2.yaml stack htf_1h_exec_15m + parameters.json. Leave defaults.
+stack = input.string("htf_1h_exec_15m", "stack")
+trend = input.timeframe("60", "trend")
+int EMA20 = 20
+int EMA50 = 50
 float REL_VOL_15M = 1.0
-int SWING_LEN = 10
+int SWING_15M = 10
+int SWING_1H = 5
 float TP1_R = 1.5
 float TP2_R = 3.0
 float TP3_R = 5.0
@@ -30,27 +31,32 @@ int TP1_PCT = 40
 int TP2_PCT = 35
 int TP3_PCT = 25
 
-htfEma20 = request.security(syminfo.tickerid, TREND_TF, ta.ema(close, EMA_FAST), barmerge.gaps_off, barmerge.lookahead_off)
-htfEma50 = request.security(syminfo.tickerid, TREND_TF, ta.ema(close, EMA_SLOW), barmerge.gaps_off, barmerge.lookahead_off)
-htfClose = request.security(syminfo.tickerid, TREND_TF, close, barmerge.gaps_off, barmerge.lookahead_off)
+htfEma20 = request.security(syminfo.tickerid, trend, ta.ema(close, EMA20), barmerge.gaps_off, barmerge.lookahead_off)
+htfEma50 = request.security(syminfo.tickerid, trend, ta.ema(close, EMA50), barmerge.gaps_off, barmerge.lookahead_off)
+htfClose = request.security(syminfo.tickerid, trend, close, barmerge.gaps_off, barmerge.lookahead_off)
+htfSwing = request.security(syminfo.tickerid, trend, ta.lowest(low, SWING_1H), barmerge.gaps_off, barmerge.lookahead_off)
 htfBull = htfEma20 > htfEma50 and htfClose >= htfEma20
 
-ema15 = ta.ema(close, EMA_FAST)
-volMa = ta.sma(volume, EMA_FAST)
+ema15 = ta.ema(close, EMA20)
+volMa = ta.sma(volume, EMA20)
 relVol = volMa > 0 ? volume / volMa : 0.0
 reclaim = close[1] < ema15[1] and close >= ema15
 continuation = close >= close[1]
 trade15 = close >= ema15 and (continuation or reclaim) and relVol >= REL_VOL_15M
 
-swingLow = ta.lowest(low, SWING_LEN)
+swing15 = ta.lowest(low, SWING_15M)
+swingLow = math.max(swing15, nz(htfSwing, swing15))
 validStop = not na(swingLow) and swingLow < close
 isEth = str.contains(str.upper(syminfo.ticker), "ETH") or str.contains(str.upper(syminfo.basecurrency), "ETH")
-longOnlyOk = not isEth
+longOnlyOk = not isEth and stack == "htf_1h_exec_15m"
 
 enter = htfBull and trade15 and validStop and longOnlyOk and strategy.position_size == 0
 
 var float stopPx = na
 var float rPx = na
+
+if strategy.position_size < 0
+    strategy.close_all("no_shorts")
 
 if enter
     stopPx := swingLow

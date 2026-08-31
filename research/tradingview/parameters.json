@@ -9,7 +9,7 @@
   "htf_trend_note": "Approximates Python trend_1h_up / price > h1_ema20 > h1_ema50. 4h is a BTC regime filter in Python only; Pine does not implement the permission matrix or liquidation flip.",
   "entry_15m": "close_ge_ema20_and_continuation_or_reclaim",
   "rel_vol_15m_long": 1.0,
-  "stop": "last_15m_swing_low",
+  "stop": "nearer_of_last_15m_and_1h_swing_low",
   "never_widen_sl": true,
   "entry_ladder_rungs": 1,
   "entry_ladder_note": "Python uses 3 preplanned entries 40/35/25. Pine uses one fill at bar close; Python remains the ladder source of truth.",
