@@ -1,4 +1,5 @@
 """Paper-mode dry runner with read-only market data and planned orders only."""
+
 from __future__ import annotations
 
 import argparse
@@ -19,10 +20,18 @@ from ..backtest.vbt_signals import build_features, classify_series, signal_snaps
 from ..data.feed import FeedConfig, WSFeed
 from ..data.store import OIPoint, Store, default_db_path, initialize_database
 from ..exchange.hl_client import MAINNET_API_URL, TESTNET_API_URL, HyperliquidClient
-from ..exchange.market_data import BookSnapshot, Candle, FundingPoint, MarketData, estimate_slippage_bps, top_depth_usd
-from ..indicators.cross_asset import CROSS_ASSET_LOOKBACK_MS
+from ..exchange.market_data import (
+    BookSnapshot,
+    Candle,
+    FundingPoint,
+    MarketData,
+    estimate_slippage_bps,
+    top_depth_usd,
+)
 from ..exchange.orders import LiveOrderRefusal, OrderManager
 from ..execution.engine import Engine, ExecutionRejected, RiskDecision
+from ..indicators.cross_asset import CROSS_ASSET_LOOKBACK_MS
+from ..policy.direction import authorize
 from ..risk.caps import RiskCaps, TodayStats
 from ..risk.kill_switch import KillSwitch
 from ..risk.sizing import atr_position_size
@@ -43,6 +52,7 @@ NO_MARKET_DATA_EVALUATIONS = "NO_MARKET_DATA_EVALUATIONS"
 MARKET_QUALITY_MISSING = "MARKET_QUALITY_MISSING"
 MARKET_QUALITY_UNSAFE = "MARKET_QUALITY_UNSAFE"
 KILL_SWITCH_TRIPPED = "KILL_SWITCH_TRIPPED"
+DIRECTION_POLICY_REJECTED = "DIRECTION_POLICY_REJECTED"
 MARKET_QUALITY_BOOK_MAX_AGE_MS = 60_000
 MARKET_QUALITY_FUNDING_MAX_AGE_MS = 90 * 60 * 1000
 DEFAULT_SLIPPAGE_PROBE_NOTIONAL_USD = Decimal("1000")
@@ -505,18 +515,24 @@ def _record_rest_fallback_candles(
     candidates = (
         closed[-1:]
         if last_evaluated_open_ts_ms is None
-        else [candle for candle in closed if int(getattr(candle, "open_ts_ms")) > last_evaluated_open_ts_ms][-1:]
+        else [candle for candle in closed if int(getattr(candle, "open_ts_ms")) > last_evaluated_open_ts_ms][
+            -1:
+        ]
     )
     if not candidates:
         return RestFallbackPollResult(returned, len(valid_candles), inserted, 0, last_evaluated_open_ts_ms)
 
     candle = candidates[0]
     if not _record_candle_evaluation(summary, candle, "REST_FALLBACK"):
-        return RestFallbackPollResult(returned, len(valid_candles), inserted, 0, summary.last_evaluated_candle_open_ts_ms)
+        return RestFallbackPollResult(
+            returned, len(valid_candles), inserted, 0, summary.last_evaluated_candle_open_ts_ms
+        )
     _count_source(summary, "REST_FALLBACK")
 
     _evaluate_latest_candle(store, summary, source="REST_FALLBACK")
-    return RestFallbackPollResult(returned, len(valid_candles), inserted, 1, int(getattr(candle, "open_ts_ms")))
+    return RestFallbackPollResult(
+        returned, len(valid_candles), inserted, 1, int(getattr(candle, "open_ts_ms"))
+    )
 
 
 def _validate_rest_candle_response(
@@ -588,7 +604,10 @@ def _rest_candle_validation_error(candle: Any, *, asset: str, timeframe: str) ->
 
 def _record_candle_evaluation(summary: PaperRunSummary, candle: Any, source: str) -> bool:
     open_ts_ms = int(getattr(candle, "open_ts_ms", 0) or 0)
-    if summary.last_evaluated_candle_open_ts_ms is not None and open_ts_ms <= summary.last_evaluated_candle_open_ts_ms:
+    if (
+        summary.last_evaluated_candle_open_ts_ms is not None
+        and open_ts_ms <= summary.last_evaluated_candle_open_ts_ms
+    ):
         return False
 
     summary.candle_events += 1
@@ -612,7 +631,9 @@ def _evaluate_latest_candle(store: Store, summary: PaperRunSummary, *, source: s
         return
 
     cfg = _load_strategy_config()
-    btc_candles, eth_candles = _load_btc_eth_regime_candles(store, candles[0].open_ts_ms, now_ms + FIVE_MIN_MS)
+    btc_candles, eth_candles = _load_btc_eth_regime_candles(
+        store, candles[0].open_ts_ms, now_ms + FIVE_MIN_MS
+    )
     features = build_features(candles, cfg, btc_candles=btc_candles, eth_candles=eth_candles)
     regimes = classify_series(features, cfg)
     index = _latest_feature_regime_index(features, regimes)
@@ -642,7 +663,13 @@ def _evaluate_latest_candle(store: Store, summary: PaperRunSummary, *, source: s
     short_snap = _apply_foundation_data_to_snapshot(short_snap, foundation_data)
     long_signal = LongSignal(cfg).check(long_snap, regime)
     short_signal = ShortSignal(cfg).check(short_snap, regime)
-    selected = long_signal if long_signal.fire else short_signal if short_signal.fire else None
+    asset = str(long_snap.get("asset", short_snap.get("asset", "HYPE")))
+    long_policy = authorize(asset, "long")
+    short_extra = short_signal.extra if isinstance(short_signal.extra, dict) else {}
+    short_policy = authorize(asset, "short", x_signal_active=bool(short_extra.get("x_signal_active")))
+    long_fire = bool(long_signal.fire) and long_policy.allowed
+    short_fire = bool(short_signal.fire) and short_policy.allowed
+    selected = long_signal if long_fire else short_signal if short_fire else None
 
     _journal_decision(
         store,
@@ -654,15 +681,25 @@ def _evaluate_latest_candle(store: Store, summary: PaperRunSummary, *, source: s
         },
     )
 
-    if long_signal.fire:
+    if long_fire:
         summary.long_signals += 1
     else:
-        _count_reason(summary.rejected_signals, f"long:{long_signal.invalidation_reason or long_signal.reason}")
+        reason = (
+            f"direction_policy:{long_policy.reason}"
+            if long_signal.fire and not long_policy.allowed
+            else (long_signal.invalidation_reason or long_signal.reason)
+        )
+        _count_reason(summary.rejected_signals, f"long:{reason}")
 
-    if short_signal.fire:
+    if short_fire:
         summary.short_signals += 1
     else:
-        _count_reason(summary.rejected_signals, f"short:{short_signal.invalidation_reason or short_signal.reason}")
+        reason = (
+            f"direction_policy:{short_policy.reason}"
+            if short_signal.fire and not short_policy.allowed
+            else (short_signal.invalidation_reason or short_signal.reason)
+        )
+        _count_reason(summary.rejected_signals, f"short:{reason}")
 
     if selected is None:
         return
@@ -671,7 +708,9 @@ def _evaluate_latest_candle(store: Store, summary: PaperRunSummary, *, source: s
     _plan_trade(store, summary, selected, selected.side, regime, features, index, cfg)
 
 
-def _latest_feature_regime_index(features: dict[str, Any], regimes: list[str] | tuple[str, ...]) -> int | None:
+def _latest_feature_regime_index(
+    features: dict[str, Any], regimes: list[str] | tuple[str, ...]
+) -> int | None:
     close_values = features.get("close", ())
     try:
         close_len = len(close_values)
@@ -692,7 +731,9 @@ def _latest_feature_regime_index(features: dict[str, Any], regimes: list[str] | 
     return index
 
 
-def _load_btc_eth_regime_candles(store: Store, start_ms: int, end_ms: int) -> tuple[list[Candle], list[Candle]]:
+def _load_btc_eth_regime_candles(
+    store: Store, start_ms: int, end_ms: int
+) -> tuple[list[Candle], list[Candle]]:
     lookback_start = max(0, int(start_ms) - CROSS_ASSET_LOOKBACK_MS)
     btc: list[Candle] = []
     eth: list[Candle] = []
@@ -774,7 +815,9 @@ def _refresh_liquidation_collector_status(
     return status
 
 
-def _apply_foundation_data_to_snapshot(snapshot: dict[str, Any], foundation_data: dict[str, Any]) -> dict[str, Any]:
+def _apply_foundation_data_to_snapshot(
+    snapshot: dict[str, Any], foundation_data: dict[str, Any]
+) -> dict[str, Any]:
     """Expose persisted OI/funding data without changing trade-signal fields."""
 
     enriched = dict(snapshot)
@@ -795,8 +838,12 @@ def _apply_foundation_data_to_snapshot(snapshot: dict[str, Any], foundation_data
             "liquidation_collector_status": foundation_data.get("liquidation_collector_status"),
             "foundation_data": {
                 "asset": foundation_data.get("asset"),
-                "funding_percentile_lookback_points": foundation_data.get("funding_percentile_lookback_points"),
-                "funding_acceleration_lookback_points": foundation_data.get("funding_acceleration_lookback_points"),
+                "funding_percentile_lookback_points": foundation_data.get(
+                    "funding_percentile_lookback_points"
+                ),
+                "funding_acceleration_lookback_points": foundation_data.get(
+                    "funding_acceleration_lookback_points"
+                ),
                 "funding_analytics_sample_count": foundation_data.get("funding_analytics_sample_count"),
                 "liquidation_collector_status": foundation_data.get("liquidation_collector_status"),
                 "usage": "observation_only_not_signal_input",
@@ -833,7 +880,9 @@ def _apply_market_quality_to_snapshot(
         MARKET_QUALITY_BOOK_MAX_AGE_MS,
     )
     funding_max_age_ms = _int_or_default(
-        _cfg_value(cfg, ("execution", "market_quality_funding_max_age_ms"), MARKET_QUALITY_FUNDING_MAX_AGE_MS),
+        _cfg_value(
+            cfg, ("execution", "market_quality_funding_max_age_ms"), MARKET_QUALITY_FUNDING_MAX_AGE_MS
+        ),
         MARKET_QUALITY_FUNDING_MAX_AGE_MS,
     )
 
@@ -943,7 +992,9 @@ def _market_quality_stale_fields(snapshot: dict[str, Any], cfg: dict[str, Any]) 
         MARKET_QUALITY_BOOK_MAX_AGE_MS,
     )
     funding_max_age_ms = _int_or_default(
-        _cfg_value(cfg, ("execution", "market_quality_funding_max_age_ms"), metadata.get("max_funding_age_ms")),
+        _cfg_value(
+            cfg, ("execution", "market_quality_funding_max_age_ms"), metadata.get("max_funding_age_ms")
+        ),
         MARKET_QUALITY_FUNDING_MAX_AGE_MS,
     )
 
@@ -1077,9 +1128,7 @@ def _market_quality_payload(
     regime: str,
 ) -> dict[str, Any]:
     snapshot = _json_dict(decision.snapshot_json)
-    side_payload = (
-        _side_confidence_payload(side, signal, snapshot) if side in ("long", "short") else None
-    )
+    side_payload = _side_confidence_payload(side, signal, snapshot) if side in ("long", "short") else None
     candidate_confidence_score = (
         float(side_payload["candidate_confidence_score"]) if side_payload is not None else 0.0
     )
@@ -1123,6 +1172,26 @@ def _plan_trade(
     if side not in ("long", "short"):
         return
 
+    asset = str(_get(signal, "asset", "HYPE"))
+    extra = _get(signal, "extra", None) or {}
+    x_signal_active = bool(extra.get("x_signal_active")) if isinstance(extra, dict) else False
+    policy = authorize(asset, side, x_signal_active=x_signal_active)
+    if not policy.allowed:
+        _count_reason(summary.risk_blocks, f"direction_policy:{policy.reason}")
+        _journal_decision(
+            store,
+            summary,
+            DIRECTION_POLICY_REJECTED,
+            {
+                "reason": policy.reason,
+                "asset": policy.asset,
+                "side": side,
+                "x_signal_active": policy.x_signal_active,
+                "orders_placed": 0,
+            },
+        )
+        return
+
     stats = TodayStats(
         day_pnl=Decimal("0"),
         day_loss_pct=0.0,
@@ -1132,7 +1201,9 @@ def _plan_trade(
         last_entry_ts_ms=0,
         open_position=False,
     )
-    allowed, reason = RiskCaps().can_open_new(side, Decimal("1000"), stats, now_ms=int(features["ts_ms"][index]))
+    allowed, reason = RiskCaps().can_open_new(
+        side, Decimal("1000"), stats, now_ms=int(features["ts_ms"][index])
+    )
     if not allowed:
         _count_reason(summary.risk_blocks, reason)
         _journal_decision(store, summary, "risk_rejected", {"reason": reason})
@@ -1181,7 +1252,9 @@ def _plan_trade(
         snapshot={"risk_pct": sizing.risk_pct, "orders_placed": 0},
     )
     try:
-        plan = Engine(cfg=cfg).build_plan(signal, risk, {"entry_price": features["close"][index], "atr": atr_value})
+        plan = Engine(cfg=cfg).build_plan(
+            signal, risk, {"entry_price": features["close"][index], "atr": atr_value}
+        )
     except ExecutionRejected as exc:
         _count_reason(summary.risk_blocks, str(exc))
         _journal_decision(store, summary, "execution_plan_rejected", {"reason": str(exc)})
@@ -1221,19 +1294,32 @@ def build_signal_evaluation_payload(
 ) -> dict[str, Any]:
     """Build the paper-only signal telemetry payload persisted to the journal."""
 
-    selected_side = "long" if bool(_get(long_signal, "fire", False)) else "short" if bool(_get(short_signal, "fire", False)) else None
+    selected_side = (
+        "long"
+        if bool(_get(long_signal, "fire", False))
+        else "short"
+        if bool(_get(short_signal, "fire", False))
+        else None
+    )
     long_payload = _side_confidence_payload("long", long_signal, long_snapshot)
     short_payload = _side_confidence_payload("short", short_signal, short_snapshot)
-    selected_payload = long_payload if selected_side == "long" else short_payload if selected_side == "short" else None
+    selected_payload = (
+        long_payload if selected_side == "long" else short_payload if selected_side == "short" else None
+    )
     final_confidence_score = (
         float(selected_payload["final_confidence_score"])
         if selected_payload is not None
-        else max(float(long_payload["final_confidence_score"]), float(short_payload["final_confidence_score"]))
+        else max(
+            float(long_payload["final_confidence_score"]), float(short_payload["final_confidence_score"])
+        )
     )
     candidate_confidence_score = (
         float(selected_payload["candidate_confidence_score"])
         if selected_payload is not None
-        else max(float(long_payload["candidate_confidence_score"]), float(short_payload["candidate_confidence_score"]))
+        else max(
+            float(long_payload["candidate_confidence_score"]),
+            float(short_payload["candidate_confidence_score"]),
+        )
     )
     confidence_components = (
         selected_payload["confidence_components"]
@@ -1404,30 +1490,35 @@ def signal_statistics_report_markdown(payloads: list[dict[str, Any]]) -> str:
     """Render a compact signal statistics report from paper confidence telemetry."""
 
     stats = confidence_statistics_from_payloads(payloads)
-    return "\n".join(
-        [
-            "# Signal Statistics Report",
-            "",
-            "## Confidence Statistics",
-            f"- Candidate count: {stats['candidate']['count']}",
-            f"- Min candidate confidence: {_display_number(stats['candidate']['min'])}",
-            f"- Max candidate confidence: {_display_number(stats['candidate']['max'])}",
-            f"- Average candidate confidence: {_display_number(stats['candidate']['average'])}",
-            f"- Average final confidence: {_display_number(stats['final']['average'])}",
-            f"- Candidate confidence by side: {json.dumps(stats['candidate']['by_side'], sort_keys=True)}",
-            f"- Final confidence by side: {json.dumps(stats['final']['by_side'], sort_keys=True)}",
-            f"- Candidate confidence by regime: {json.dumps(stats['candidate']['by_regime'], sort_keys=True)}",
-            f"- Near-miss candidate confidence: {json.dumps(stats['near_miss'], sort_keys=True)}",
-            f"- Confidence of planned trades: {json.dumps(stats['planned_trade_scores'], sort_keys=True)}",
-        ]
-    ) + "\n"
+    return (
+        "\n".join(
+            [
+                "# Signal Statistics Report",
+                "",
+                "## Confidence Statistics",
+                f"- Candidate count: {stats['candidate']['count']}",
+                f"- Min candidate confidence: {_display_number(stats['candidate']['min'])}",
+                f"- Max candidate confidence: {_display_number(stats['candidate']['max'])}",
+                f"- Average candidate confidence: {_display_number(stats['candidate']['average'])}",
+                f"- Average final confidence: {_display_number(stats['final']['average'])}",
+                f"- Candidate confidence by side: {json.dumps(stats['candidate']['by_side'], sort_keys=True)}",
+                f"- Final confidence by side: {json.dumps(stats['final']['by_side'], sort_keys=True)}",
+                f"- Candidate confidence by regime: {json.dumps(stats['candidate']['by_regime'], sort_keys=True)}",
+                f"- Near-miss candidate confidence: {json.dumps(stats['near_miss'], sort_keys=True)}",
+                f"- Confidence of planned trades: {json.dumps(stats['planned_trade_scores'], sort_keys=True)}",
+            ]
+        )
+        + "\n"
+    )
 
 
 def _side_confidence_payload(side: str, signal: Any, snapshot: dict[str, Any]) -> dict[str, Any]:
     fire = bool(_get(signal, "fire", False))
     final_confidence_score = float(_get(signal, "confidence_score", 0.0) or 0.0) if fire else 0.0
     confidence_components = _confidence_components(signal, snapshot, side)
-    candidate_confidence_score = final_confidence_score if fire else _candidate_confidence_score(signal, confidence_components)
+    candidate_confidence_score = (
+        final_confidence_score if fire else _candidate_confidence_score(signal, confidence_components)
+    )
     return {
         "side": side,
         "valid_signal": fire,
@@ -1463,7 +1554,9 @@ def _confidence_components(signal: Any, snapshot: dict[str, Any], side: str) -> 
             {"rel_volume": snapshot.get("rel_volume")},
         ),
         "trend_alignment": _component(
-            _rule_component_pass(signal, "trend_filter", ("trend_filter_failed", "price_below_h1_ema50_required")),
+            _rule_component_pass(
+                signal, "trend_filter", ("trend_filter_failed", "price_below_h1_ema50_required")
+            ),
             {
                 "price": snapshot.get("price"),
                 "h1_ema20": snapshot.get("h1_ema20"),
@@ -1585,7 +1678,9 @@ def _record_confidence(summary: PaperRunSummary, reason: str, payload: dict[str,
 
 
 def _summary_confidence_stats(summary: PaperRunSummary) -> dict[str, Any]:
-    candidate = _confidence_group(summary.confidence_scores, summary.confidence_by_side, summary.confidence_by_regime)
+    candidate = _confidence_group(
+        summary.confidence_scores, summary.confidence_by_side, summary.confidence_by_regime
+    )
     final = _confidence_group(
         summary.final_confidence_scores,
         summary.final_confidence_by_side,
@@ -2035,7 +2130,9 @@ def _load_checkpoint(path: Path | None) -> dict[str, Any] | None:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return {"event_schema": CHECKPOINT_SCHEMA_VERSION, "unreadable": True, "error": str(exc)}
-    return loaded if isinstance(loaded, dict) else {"event_schema": CHECKPOINT_SCHEMA_VERSION, "invalid": True}
+    return (
+        loaded if isinstance(loaded, dict) else {"event_schema": CHECKPOINT_SCHEMA_VERSION, "invalid": True}
+    )
 
 
 def _write_checkpoint(summary: PaperRunSummary, status: str) -> None:
@@ -2157,7 +2254,9 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint_path=None if args.checkpoint_path is None else Path(args.checkpoint_path),
         resume=args.resume,
     )
-    print(f"Paper dry run completed: signals={summary.signals_observed}, planned={summary.planned_trades}, orders=0")
+    print(
+        f"Paper dry run completed: signals={summary.signals_observed}, planned={summary.planned_trades}, orders=0"
+    )
     if summary.errors:
         print(f"Errors: {len(summary.errors)}")
     return 0 if not summary.errors and summary.safety_assertion_passed else 1

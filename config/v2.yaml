@@ -1,0 +1,138 @@
+# Hyperliquid Trading System V2 constitution.
+# Paper / research only. Live execution stays OFF. Do not raise risk caps.
+# Strategic invariants cannot be relaxed by confidence, win-rate, or "high conviction".
+
+paper_only: true
+live_execution: false
+require_evidence_before_live: true
+recommendation_default: RESEARCH_MORE
+
+# Default for new runs. Sibling `v2_5m` is the original 4h/1h/15m/5m machine (ablation only).
+stack: htf_1h_exec_15m
+
+invariants:
+  # strategic — config-flagged; code refuses to disable these via confidence
+  direction_policy: true
+  mandatory_gates:
+    - htf                 # 1h trend on default stack; 4h+1h on v2_5m. BTC 4h regime gate is separate.
+    - confirmation_15m    # THE TRADE on default (C1+C2 collapsed). 15m C1 on v2_5m.
+    - liquidation_flip
+    - net_basket_rr
+    - structural_sl
+    - data_quality
+  entry_ladder_rungs: 3
+  tp_rungs: 3
+  never_widen_sl: true
+  min_net_basket_rr_after_costs: 3.0
+  data_integrity_fail_closed: true
+  missing_liq_is_not_zero: true
+  no_martingale: true
+  no_add_to_loser: true
+  no_revenge_sizing: true
+  no_size_from_streak: true
+  no_size_from_confidence: true
+  no_fomo_chase: true
+  liquidation_alone_never_triggers: true
+
+timeframes:
+  regime: 4h              # FILTER only on htf_1h_exec_15m (BTC regime hard gate unchanged)
+  trend: 1h               # long needs 1h bull; short needs 1h bear
+  trade: 15m              # default stack: structural confirmation AND execution trigger
+  fill_chase: 5m          # optional on default; mandatory gate only on stack v2_5m
+  confirmation_1: 15m     # v2_5m sibling
+  confirmation_2: 5m      # v2_5m sibling
+
+stacks:
+  htf_1h_exec_15m:
+    regime_4h: filter_only
+    trend: 1h
+    trade: 15m
+    five_m: optional_fill_chase
+  v2_5m:
+    regime: 4h
+    trend: 1h
+    confirmation_1: 15m
+    confirmation_2: 5m
+    five_m: mandatory_gate
+
+htf:
+  long_requires_1h_bullish: true
+  short_requires_1h_bearish: true
+  # 4H must not *strongly* contradict the intended side
+  strong_contradiction_blocks: true
+
+liquidation:
+  # Adaptive vs same-asset rolling distribution. Not a universal $1M cutoff.
+  significant_percentile: 95.0
+  percentile_grid: [90.0, 95.0, 97.5, 99.0]
+  z_score_min: 1.65
+  lookback_events: 200
+  min_lookback_events: 30
+  location_atr_mult: 1.0
+  stale_ms: 14400000          # 4h
+  # Location priorities: swing H/L, S/R, VWAP, HVN, consolidation extremes
+  require_location: true
+  require_reaction: true      # reclaim (long) / rejection (short)
+
+setup_expiration_ms:
+  liquidation: 14400000       # 4h
+  confirmation: 7200000       # 2h
+  trigger: 1800000            # 30m
+  pending_entry: 900000       # 15m
+
+ladder:
+  default_weights: [0.40, 0.35, 0.25]
+  research_weights:
+    - [0.50, 0.30, 0.20]
+    - [0.33, 0.33, 0.34]
+  # Do not raise existing risk caps; this is a split of the already-capped trade risk.
+  inherit_existing_max_trade_risk: true
+  max_trade_risk_pct: 0.01
+  chase_slippage_bps: 15
+  be_after_tp1: false         # backtest hypothesis, default OFF until measured
+  conservative_limit_fill: true  # touch ≠ fill
+
+tps:
+  map_to_structure: true
+  # Do not invent a fantasy TP3 just to hit 3R. If structure cannot support net R>3, NO TRADE.
+  invent_fantasy_tp3: false
+  default_r_long: [1.5, 3.0, 5.0]
+  default_r_short: [1.5, 3.0, 5.0]
+  default_tp_weights: [0.40, 0.35, 0.25]
+
+alt_short_xyz:
+  exclude: [BTC, HYPE, ETH]
+  min_volume_usd: 1000000
+  min_oi_usd: 500000
+  min_depth_usd: 50000
+  max_spread_bps: 7
+  max_slippage_bps: 20
+  require_relative_weakness_vs_btc: true
+  require_squeeze_exhaustion: true
+  require_failure: true
+  # Test (do not assume) whether explosive BTC bull should disable/reduce ALT_SHORT.
+  explosive_btc_bull_mode: report   # report | reduce | disable
+
+data_quality:
+  fail_closed: true
+  required: [spread_bps, slippage_est_bps, funding]
+  liq_required: true
+  missing_liq_as_zero: false
+
+language:
+  forbidden: [guaranteed, certain, "100%"]
+  allowed_framing: [candidate, edge, EV]
+
+portfolio:
+  keep_existing_caps: true
+  correlate_btc_hype_longs: true
+  correlate_alt_shorts: true
+  # 10 alt shorts are not 10 independent bets
+  alt_short_independence_haircut: 0.25
+
+recommendation_classes:
+  - REJECT
+  - RESEARCH_MORE
+  - PAPER_READY
+  - SMALL_LIVE_READY
+# Never SMALL_LIVE_READY just because in-sample PF > 1.5.

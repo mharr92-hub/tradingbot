@@ -12,6 +12,7 @@ PAGES = {
     "Metrics": "metrics",
     "System Health": "system_health",
     "Backtest": "backtest",
+    "V2": "v2",
     "Settings": "settings",
 }
 
@@ -55,6 +56,10 @@ def main() -> None:
         from .pages import backtest
 
         backtest.render(data)
+    elif page == "V2":
+        from .pages import v2
+
+        v2.render(data)
     elif page == "Settings":
         from .pages import settings
 

@@ -2,6 +2,7 @@
 
 Phase 1B Step 8 builds order lifecycle plans only. It never sends live orders.
 """
+
 from __future__ import annotations
 
 import json
@@ -10,6 +11,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from ..exchange.orders import OrderManager, PlannedOrder, TPLevel
+from ..policy.direction import authorize
 from .stops import StopPlan, plan_stop, plan_trailing_stop
 from .tp import TPLadder
 
@@ -127,6 +129,10 @@ class Engine:
             raise ExecutionRejected(_risk_reason(risk_decision))
 
         asset = str(_first_present(signal, market_snapshot, keys=("asset",), default="HYPE"))
+        policy = authorize(asset, side, x_signal_active=_x_signal_active(signal))
+        if not policy.allowed:
+            raise ExecutionRejected(f"direction_policy:{policy.reason}")
+
         size = _risk_size(risk_decision)
         if size <= 0:
             raise ExecutionRejected("risk size must be positive")
@@ -140,6 +146,7 @@ class Engine:
 
         stop_mult = float(_get(signal, "proposed_stop_atr_mult", 1.1 if side == "long" else 0.9))
         stop = plan_stop(asset, side, entry_price, atr, stop_mult)
+        _reject_constitution_violations(side, stop.trigger_price, risk_decision, market_snapshot, position_snapshot)
         signal_tp = _signal_tp_levels(signal)
         tp_levels = tuple(
             TPLadder(self.cfg).build(
@@ -161,7 +168,9 @@ class Engine:
         )
         stop_order = order_planner.plan_reduce_only_stop(exit_side, size, stop.trigger_price)
         tp_orders = tuple(order_planner.plan_tp_ladder(list(tp_levels), exit_side, size))
-        pyramid = self._pyramid_plan(signal, risk_decision, market_snapshot, position_snapshot, asset, side, size, atr)
+        pyramid = self._pyramid_plan(
+            signal, risk_decision, market_snapshot, position_snapshot, asset, side, size, atr
+        )
 
         reasons = [
             *_reason_codes(signal),
@@ -170,6 +179,7 @@ class Engine:
             "exits:reduce_only_planned",
             "exchange_stop_required_future",
             "phase:planning_only",
+            f"direction_policy:{policy.reason}",
         ]
         if bool(_get(signal, "crash_short", False)):
             reasons.append("crash_short_tp_plan")
@@ -225,9 +235,16 @@ class Engine:
         original = _decimal(_first_present(pos, risk_decision, keys=("original_size", "size"), default=size))
         current = _decimal(_first_present(pos, risk_decision, keys=("current_size", "size"), default=size))
         max_exposure = original * Decimal("1.5")
-        unrealized_r = float(_first_present(pos, market_snapshot, keys=("unrealized_r", "unrealized_profit_r"), default=0))
+        unrealized_r = float(
+            _first_present(pos, market_snapshot, keys=("unrealized_r", "unrealized_profit_r"), default=0)
+        )
         reference = _decimal(
-            _first_present(pos, market_snapshot, keys=("highest_close", "current_price", "price", "entry_price"), default=0)
+            _first_present(
+                pos,
+                market_snapshot,
+                keys=("highest_close", "current_price", "price", "entry_price"),
+                default=0,
+            )
         )
 
         if unrealized_r <= 1.0:
@@ -299,6 +316,65 @@ class Engine:
         """Refuse the live top-level loop."""
 
         raise NotImplementedError("Live execution loop is disabled in Phase 1B Step 8")
+
+
+def _reject_constitution_violations(
+    side: str,
+    proposed_stop: Decimal,
+    risk_decision: Any,
+    market_snapshot: Any,
+    position_snapshot: Any,
+) -> None:
+    """V2: never widen SL; never martingale / revenge / streak / confidence sizing."""
+
+    from ..v2.ladder import reject_sl_widen
+
+    snapshot = _get(risk_decision, "snapshot", None) or {}
+    flags = (
+        "martingale",
+        "add_to_loser",
+        "revenge_sizing",
+        "size_from_streak",
+        "size_from_confidence",
+        "fomo_chase",
+    )
+    for flag in flags:
+        if bool(_get(snapshot, flag, False)) or bool(_get(risk_decision, flag, False)):
+            code = "NO_TRADE_REVENGE_SIZE" if "revenge" in flag or "streak" in flag or "confidence" in flag else "NO_TRADE_MARTINGALE"
+            if flag == "fomo_chase":
+                code = "NO_TRADE_SLIPPAGE"
+            raise ExecutionRejected(code)
+
+    current = _first_present(
+        market_snapshot,
+        position_snapshot,
+        snapshot if isinstance(snapshot, dict) else None,
+        keys=("current_stop", "stop_price"),
+        default=None,
+    )
+    if current is None:
+        return
+    try:
+        current_stop = Decimal(str(current))
+    except Exception:
+        return
+    reason = reject_sl_widen(side, current_stop, proposed_stop)
+    if reason is not None:
+        raise ExecutionRejected(reason.value)
+
+
+def _x_signal_active(signal: Any) -> bool:
+    extra = _get(signal, "extra", None) or {}
+    if isinstance(extra, dict) and extra.get("x_signal_active"):
+        return True
+    raw = _get(signal, "snapshot_json", "")
+    if not raw:
+        return False
+    try:
+        payload = json.loads(str(raw)) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return False
+    return bool(isinstance(payload, dict) and payload.get("x_signal_active"))
 
 
 def _planner_for(asset: str, orders: Any) -> Any:

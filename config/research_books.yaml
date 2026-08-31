@@ -1,0 +1,39 @@
+# Research books — paper/backtest only. Not a live portfolio.
+# Books are OFF unless a CLI run explicitly evaluates them (`--book` / `--all`).
+# Live execution remains disabled. Evidence of edge is required before enabling anything.
+
+paper_only: true
+live_execution: false
+enabled_books: []          # empty = do not run all three books ON
+require_evidence_before_live: true
+
+books:
+  BTC_LONG:
+    asset: BTC
+    side: long
+    benchmark: [buy_and_hold, unconditional_drift, random, ma_trend_hold]
+  HYPE_LONG:
+    asset: HYPE
+    side: long
+    btc_regime_gate: real_btc_4h_1h   # not HYPE 4h reused as BTC
+    liquidation_entries: false        # magnitude alone is never an entry
+    liquidation_flip_required: true   # V2 mandatory third signal
+    buyback_is_entry: false
+    benchmark: [buy_and_hold, unconditional_drift, random]
+  ALT_SHORT:
+    alias: ALT_SHORT_XYZ
+    universe_exclude: [BTC, HYPE, ETH]
+    side: short
+    x_signal: v2_and_with_liquidation_flip
+    benchmark: [cash, random_shorts]
+    fail_closed_if_oi_funding_depth_liq_missing: true
+
+constitution: config/v2.yaml
+
+rejected_generic:
+  status: REJECTED_GENERIC
+  note: "Existing HYPE 5m vol-breakout / generic range-sweep path. Historical PF ~0.31. Not the research default."
+
+quality:
+  fail_closed: true
+  required: [spread_bps, slippage_est_bps, funding]

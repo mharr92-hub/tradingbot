@@ -3,8 +3,9 @@
 # Filters: 1h trend filter and 4h regime filter. No asset rotation.
 # Trading logic is not implemented here; these values are config intent only.
 
-mode: paper        # paper | live
-asset: HYPE        # HYPE-only scope
+mode: paper        # paper | live  — live stays OFF until evidence of edge exists
+live_execution: false
+asset: HYPE        # HYPE-only paper runner; research books are separate (docs/RESEARCH.md)
 max_open_positions: 1
 
 profile:

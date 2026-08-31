@@ -1,6 +1,8 @@
 """Unit tests for planning-only execution lifecycle helpers."""
+
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 
 import pytest
@@ -16,10 +18,12 @@ def signal(
     *,
     side: str = "long",
     regime: str = "BULL",
+    asset: str = "HYPE",
     stop_mult: float | None = None,
     tp_plan: tuple[TPLevel, ...] | None = None,
     crash_short: bool = False,
     parabolic_management_mode: bool = False,
+    extra: dict[str, object] | None = None,
 ) -> SignalDecision:
     if stop_mult is None:
         stop_mult = 1.1 if side == "long" else 0.9
@@ -31,7 +35,7 @@ def signal(
         )
     return SignalDecision(
         fire=True,
-        asset="HYPE",
+        asset=asset,
         side=side,
         timestamp=1_700_000_000_000,
         regime=regime,
@@ -40,9 +44,12 @@ def signal(
         invalidation_reason=None,
         proposed_stop_atr_mult=stop_mult,
         proposed_tp_plan=tp_plan,
-        snapshot_json='{"asset":"HYPE","source":"test"}',
+        snapshot_json=json.dumps(
+            {"asset": asset, "source": "test", "x_signal_active": bool((extra or {}).get("x_signal_active"))}
+        ),
         crash_short=crash_short,
         parabolic_management_mode=parabolic_management_mode,
+        extra=extra,
     )
 
 
@@ -84,18 +91,44 @@ def test_long_execution_plan() -> None:
 
 
 def test_short_execution_plan() -> None:
-    plan = Engine().build_plan(signal(side="short", regime="BEAR"), risk())
+    plan = Engine().build_plan(
+        signal(side="short", regime="BEAR", asset="SOL", extra={"x_signal_active": True}),
+        risk(),
+    )
 
     assert plan.side == "short"
+    assert plan.asset == "SOL"
     assert plan.planned_entry.side == "sell"
     assert plan.stop_loss.trigger_price == Decimal("101.8")
     assert plan.take_profit_plan[0].trigger_price == Decimal("98.92")
     assert plan.reduce_only_exits[0].side == "buy"
 
 
+def test_hype_short_rejected_by_direction_policy() -> None:
+    with pytest.raises(ExecutionRejected, match="direction_policy:hype_short_forbidden"):
+        Engine().build_plan(signal(side="short", regime="BEAR"), risk())
+
+
+def test_eth_signal_rejected_by_direction_policy() -> None:
+    with pytest.raises(ExecutionRejected, match="direction_policy:eth_no_trade"):
+        Engine().build_plan(signal(asset="ETH"), risk())
+
+
+def test_alt_long_rejected_by_direction_policy() -> None:
+    with pytest.raises(ExecutionRejected, match="direction_policy:alt_long_forbidden"):
+        Engine().build_plan(signal(asset="SOL", side="long"), risk())
+
+
 def test_crash_short_tp_plan_adds_runner() -> None:
     plan = Engine().build_plan(
-        signal(side="short", regime="RISK_OFF", tp_plan=(), crash_short=True),
+        signal(
+            side="short",
+            regime="RISK_OFF",
+            tp_plan=(),
+            crash_short=True,
+            asset="SOL",
+            extra={"x_signal_active": True},
+        ),
         risk(),
     )
 
@@ -135,7 +168,11 @@ def test_tp_ladder_defaults_match_strategy_identity() -> None:
     long_levels = ladder.build_long(Decimal("100"), Decimal("98"))
     short_levels = ladder.build_short(Decimal("100"), Decimal("102"))
 
-    assert [(level.r_multiple, level.fraction) for level in long_levels] == [(0.8, 0.5), (1.5, 0.35), (2.5, 0.15)]
+    assert [(level.r_multiple, level.fraction) for level in long_levels] == [
+        (0.8, 0.5),
+        (1.5, 0.35),
+        (2.5, 0.15),
+    ]
     assert [(level.r_multiple, level.fraction) for level in short_levels] == [(0.6, 0.7), (1.2, 0.3)]
 
 

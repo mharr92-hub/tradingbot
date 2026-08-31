@@ -1,0 +1,79 @@
+//@version=5
+// HYPE long — stack htf_1h_exec_15m (price/volume only).
+// Paper research. No live orders. No webhook. No liquidation/OI/funding.
+// Paste onto a HYPE 15m chart. ETH is NO TRADE. Long only. No HYPE shorts.
+strategy(
+     title="HYPE Long 1h-trend / 15m-trade",
+     shorttitle="HYPE_1h15m",
+     overlay=true,
+     process_orders_on_close=true,
+     calc_on_every_tick=false,
+     pyramiding=0,
+     commission_type=strategy.commission.percent,
+     commission_value=input.float(0.045, "commission_pct", minval=0.0, step=0.001),
+     slippage=input.int(0, "slippage_ticks", minval=0),
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=1,
+     initial_capital=10000)
+
+// Frozen to config/v2.yaml stack htf_1h_exec_15m + parameters.json. Leave defaults.
+stack = input.string("htf_1h_exec_15m", "stack")
+trend = input.timeframe("60", "trend")
+int EMA20 = 20
+int EMA50 = 50
+float REL_VOL_15M = 1.0
+int SWING_15M = 10
+int SWING_1H = 5
+float TP1_R = 1.5
+float TP2_R = 3.0
+float TP3_R = 5.0
+int TP1_PCT = 40
+int TP2_PCT = 35
+int TP3_PCT = 25
+
+htfEma20 = request.security(syminfo.tickerid, trend, ta.ema(close, EMA20), barmerge.gaps_off, barmerge.lookahead_off)
+htfEma50 = request.security(syminfo.tickerid, trend, ta.ema(close, EMA50), barmerge.gaps_off, barmerge.lookahead_off)
+htfClose = request.security(syminfo.tickerid, trend, close, barmerge.gaps_off, barmerge.lookahead_off)
+htfSwing = request.security(syminfo.tickerid, trend, ta.lowest(low, SWING_1H), barmerge.gaps_off, barmerge.lookahead_off)
+htfBull = htfEma20 > htfEma50 and htfClose >= htfEma20
+
+ema15 = ta.ema(close, EMA20)
+volMa = ta.sma(volume, EMA20)
+relVol = volMa > 0 ? volume / volMa : 0.0
+reclaim = close[1] < ema15[1] and close >= ema15
+continuation = close >= close[1]
+trade15 = close >= ema15 and (continuation or reclaim) and relVol >= REL_VOL_15M
+
+swing15 = ta.lowest(low, SWING_15M)
+swingLow = math.max(swing15, nz(htfSwing, swing15))
+validStop = not na(swingLow) and swingLow < close
+isEth = str.contains(str.upper(syminfo.ticker), "ETH") or str.contains(str.upper(syminfo.basecurrency), "ETH")
+longOnlyOk = not isEth and stack == "htf_1h_exec_15m"
+
+enter = htfBull and trade15 and validStop and longOnlyOk and strategy.position_size == 0
+
+var float stopPx = na
+var float rPx = na
+
+if strategy.position_size < 0
+    strategy.close_all("no_shorts")
+
+if enter
+    stopPx := swingLow
+    rPx := close - swingLow
+    if rPx > 0
+        strategy.entry("Long", strategy.long)
+
+if (strategy.position_size > 0 or enter) and not na(stopPx) and not na(rPx) and rPx > 0
+    avg = strategy.position_size > 0 ? strategy.position_avg_price : close
+    strategy.exit("TP1", from_entry="Long", qty_percent=TP1_PCT, limit=avg + TP1_R * rPx, stop=stopPx)
+    strategy.exit("TP2", from_entry="Long", qty_percent=TP2_PCT, limit=avg + TP2_R * rPx, stop=stopPx)
+    strategy.exit("TP3", from_entry="Long", qty_percent=TP3_PCT, limit=avg + TP3_R * rPx, stop=stopPx)
+
+if strategy.position_size == 0 and not enter
+    stopPx := na
+    rPx := na
+
+plot(ema15, "ema20_15m", color=color.new(color.teal, 0))
+plot(htfEma20, "ema20_1h", color=color.new(color.orange, 0))
+plot(strategy.position_size > 0 ? stopPx : na, "structural_sl", color=color.red, style=plot.style_linebr)
