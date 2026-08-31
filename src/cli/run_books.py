@@ -36,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Fixture/debug only: attach conservative spread/slippage/funding. Default is fail-closed.",
     )
     parser.add_argument("--walk-forward", action="store_true")
+    parser.add_argument("--out", default=None, help="Write JSON report to this path")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -75,6 +76,10 @@ def main(argv: list[str] | None = None) -> int:
 
     text = json.dumps(payload, sort_keys=True, default=str, indent=2)
     print(text)
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
     if not args.json:
         _print_human(payload)
     return 0

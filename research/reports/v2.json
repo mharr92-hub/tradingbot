@@ -1,0 +1,261 @@
+{
+  "ablation": {
+    "missing": [
+      "sqlite_db",
+      "liquidation_events"
+    ],
+    "status": "BLOCKED_ON_DATA"
+  },
+  "books": {},
+  "combined": {
+    "n": 0,
+    "note": "combined is a paper report, not a live portfolio",
+    "oos_n": 0
+  },
+  "fixture_histogram": {
+    "cases": [
+      {
+        "book": "BTC_LONG",
+        "eligible": true,
+        "label": "BTC_LONG",
+        "missing_data": [],
+        "net_basket_r": 5.2274156626506025,
+        "rejection_reason": "ELIGIBLE",
+        "symbol": "BTC"
+      },
+      {
+        "book": "HYPE_LONG",
+        "eligible": true,
+        "label": "HYPE_LONG",
+        "missing_data": [],
+        "net_basket_r": 5.2274156626506025,
+        "rejection_reason": "ELIGIBLE",
+        "symbol": "HYPE"
+      },
+      {
+        "book": "ALT_SHORT",
+        "eligible": true,
+        "label": "ALT_SHORT",
+        "missing_data": [],
+        "net_basket_r": 3.9717747572815534,
+        "rejection_reason": "ELIGIBLE",
+        "symbol": "SOL"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "ETH_LONG",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_WRONG_SYMBOL_CLASS",
+        "symbol": "ETH"
+      },
+      {
+        "book": "ALT_SHORT",
+        "eligible": false,
+        "label": "ETH_SHORT",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_WRONG_SYMBOL_CLASS",
+        "symbol": "ETH"
+      },
+      {
+        "book": "ALT_SHORT",
+        "eligible": false,
+        "label": "BTC_SHORT",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_WRONG_SYMBOL_CLASS",
+        "symbol": "BTC"
+      },
+      {
+        "book": "ALT_SHORT",
+        "eligible": false,
+        "label": "HYPE_SHORT",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_WRONG_SYMBOL_CLASS",
+        "symbol": "HYPE"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "ALT_LONG",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_WRONG_SYMBOL_CLASS",
+        "symbol": "SOL"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "NO_HTF",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_REGIME",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "C1_FAIL",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_CONFIRMATION_1",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "NO_FLIP",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_NO_LIQUIDATION_FLIP",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "HUGE_LIQ_NO_RECLAIM",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_NO_LIQUIDATION_FLIP",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "LOW_RR",
+        "missing_data": [],
+        "net_basket_r": 0.39006626506024095,
+        "rejection_reason": "NO_TRADE_LOW_RR",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "NO_SL",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_INVALID_STOP",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "SL_WIDEN",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_SL_WIDEN",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "STALE_LIQ",
+        "missing_data": [
+          "liq_stale"
+        ],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_DATA_STALE",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "MARTINGALE",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_MARTINGALE",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "REVENGE",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_REVENGE_SIZE",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "LIQ_AS_ZERO",
+        "missing_data": [
+          "missing_liq_not_zero"
+        ],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_DATA_STALE",
+        "symbol": "BTC"
+      },
+      {
+        "book": "BTC_LONG",
+        "eligible": false,
+        "label": "OUT_OF_ORDER",
+        "missing_data": [],
+        "net_basket_r": null,
+        "rejection_reason": "NO_TRADE_OUT_OF_ORDER",
+        "symbol": "BTC"
+      }
+    ],
+    "counts": {
+      "ELIGIBLE": 3,
+      "NO_TRADE_CONFIRMATION_1": 1,
+      "NO_TRADE_DATA_STALE": 2,
+      "NO_TRADE_INVALID_STOP": 1,
+      "NO_TRADE_LOW_RR": 1,
+      "NO_TRADE_MARTINGALE": 1,
+      "NO_TRADE_NO_LIQUIDATION_FLIP": 2,
+      "NO_TRADE_OUT_OF_ORDER": 1,
+      "NO_TRADE_REGIME": 1,
+      "NO_TRADE_REVENGE_SIZE": 1,
+      "NO_TRADE_SL_WIDEN": 1,
+      "NO_TRADE_WRONG_SYMBOL_CLASS": 5
+    },
+    "eligible_n": 3,
+    "n_cases": 20,
+    "source": "in-repo paper fixtures (not historical SQLite fills)"
+  },
+  "framing": "candidate/edge/EV \u2014 not guaranteed",
+  "how_to_run": [
+    "uv run -m src.cli.run_v2",
+    "uv run -m src.cli.run_books --all",
+    "uv run -m src.cli.run_backtest  # REJECTED_GENERIC historical path"
+  ],
+  "liquidation_study": {
+    "note": "Liquidation history is too thin for forward-return tables. Do not promote magnitude-alone or flip hypotheses.",
+    "status": "N_INSUFFICIENT"
+  },
+  "live_execution": false,
+  "missing_data": [
+    "sqlite_db",
+    "liquidation_events"
+  ],
+  "paper_only": true,
+  "process_quality": {},
+  "recommendation": "RESEARCH_MORE",
+  "recommendation_reason": "required datasets missing; machinery is fail-closed",
+  "rejected_generic": {
+    "compare": "run make legacy-backtest",
+    "note": "Existing HYPE 5m squeeze/vol-breakout path. Isolated after generic range-sweep PF ~0.31 and failed promotion. Research path is BTC_LONG / HYPE_LONG / ALT_SHORT.",
+    "status": "REJECTED_GENERIC"
+  },
+  "rejection_counts": {
+    "ELIGIBLE": 3,
+    "NO_TRADE_CONFIRMATION_1": 1,
+    "NO_TRADE_DATA_STALE": 2,
+    "NO_TRADE_INVALID_STOP": 1,
+    "NO_TRADE_LOW_RR": 1,
+    "NO_TRADE_MARTINGALE": 1,
+    "NO_TRADE_NO_LIQUIDATION_FLIP": 2,
+    "NO_TRADE_OUT_OF_ORDER": 1,
+    "NO_TRADE_REGIME": 1,
+    "NO_TRADE_REVENGE_SIZE": 1,
+    "NO_TRADE_SL_WIDEN": 1,
+    "NO_TRADE_WRONG_SYMBOL_CLASS": 5
+  },
+  "walk_forward": {
+    "status": "BLOCKED_ON_DATA"
+  }
+}

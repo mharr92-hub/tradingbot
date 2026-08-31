@@ -1,0 +1,2 @@
+Backtest failed: database file does not exist: /workspace/data/hype.db
+EXIT:1

@@ -38,6 +38,7 @@ class V2ResearchReport:
     walk_forward: dict[str, Any] = field(default_factory=dict)
     process_quality: dict[str, Any] = field(default_factory=dict)
     rejection_counts: dict[str, int] = field(default_factory=dict)
+    fixture_histogram: dict[str, Any] = field(default_factory=dict)
     how_to_run: list[str] = field(default_factory=list)
 
 
@@ -69,6 +70,7 @@ def run_v2_research(
     db_path: Path | str = DEFAULT_DB_PATH,
     inject_quality: bool = False,
     snapshots: list[dict[str, Any]] | None = None,
+    include_fixtures: bool = False,
 ) -> V2ResearchReport:
     """Run books + studies. Snapshots enable unit tests without SQLite liq history."""
 
@@ -159,7 +161,41 @@ def run_v2_research(
         "oos_n": oos_n,
         "note": "combined is a paper report, not a live portfolio",
     }
+    if include_fixtures:
+        report.fixture_histogram = evaluate_fixture_battery()
+        if not report.rejection_counts:
+            report.rejection_counts = dict(report.fixture_histogram.get("counts") or {})
     return report
+
+
+def evaluate_fixture_battery() -> dict[str, Any]:
+    """Run the in-repo V2 snap battery. This is a gate histogram, not a fill backtest."""
+
+    from .paper_fixtures import rejection_battery
+
+    counts: Counter[str] = Counter()
+    cases: list[dict[str, Any]] = []
+    for label, book, snap in rejection_battery():
+        candidate = evaluate_v2(snap, book=book, enabled=True)
+        counts[candidate.rejection_reason.value] += 1
+        cases.append(
+            {
+                "label": label,
+                "book": book,
+                "symbol": candidate.symbol,
+                "eligible": candidate.eligible,
+                "rejection_reason": candidate.rejection_reason.value,
+                "missing_data": list(candidate.missing_data),
+                "net_basket_r": candidate.net_basket_r,
+            }
+        )
+    return {
+        "source": "in-repo paper fixtures (not historical SQLite fills)",
+        "n_cases": len(cases),
+        "eligible_n": int(counts.get(RejectionReason.ELIGIBLE.value, 0)),
+        "counts": dict(counts),
+        "cases": cases,
+    }
 
 
 def process_quality_stats(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
@@ -271,6 +307,7 @@ def report_to_dict(report: V2ResearchReport) -> dict[str, Any]:
         "walk_forward": report.walk_forward,
         "process_quality": report.process_quality,
         "rejection_counts": report.rejection_counts,
+        "fixture_histogram": report.fixture_histogram,
         "how_to_run": report.how_to_run,
         "framing": "candidate/edge/EV — not guaranteed",
     }
