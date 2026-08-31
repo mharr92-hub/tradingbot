@@ -1,8 +1,9 @@
-"""Book C — ALT_SHORT (X_SIGNAL). Research/paper candidate. Not live trading.
+"""Book C — ALT_SHORT_XYZ. Research/paper candidate. Not live trading.
 
-Universe: Hyperliquid cryptos except BTC, HYPE, ETH.
-Direction: short only. Without the X_SIGNAL AND → no trade.
-If per-alt OI/funding/depth is missing, return no trades and log missing fields.
+Universe: Hyperliquid cryptos except BTC, HYPE, ETH. Short only.
+V2 supersedes crowding-only X_SIGNAL: liquidation FLIP is a mandatory third signal.
+Crowding (OI/funding) remains a component, not a standalone entry.
+If per-alt OI/funding/depth/liq is missing, return no trades and log missing fields.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing import Any
 from ...policy.direction import normalize_asset
 from ...policy.permissions import BookId, authorize_book
 from ...signals.filters import SignalDecision, TPLevel, snapshot_json
+from ...v2.evaluate import evaluate_book
 from .stack import resolve_btc_regime
 from .x_signal import evaluate_x_signal
 
@@ -45,28 +47,7 @@ def check_alt_short(snap: Any, cfg: Any = None, *, enabled: bool = True) -> Sign
     if not permission.allowed:
         return _blocked(snap, asset, permission.reason, x_signal, btc_regime, cfg)
 
-    return SignalDecision(
-        fire=True,
-        asset=asset,
-        side="short",
-        timestamp=int(_get(snap, "timestamp", _get(snap, "ts_ms", 0)) or 0),
-        regime=str(_get(snap, "regime", "BEAR")),
-        confidence_score=min(100.0, 60.0),
-        reason_codes=tuple(["book:ALT_SHORT", f"x_signal:{x_signal.kind}", *x_signal.reasons]),
-        invalidation_reason=None,
-        proposed_stop_atr_mult=float(_cfg(cfg, "short_sl_atr_mult", 0.9, section="stops")),
-        proposed_tp_plan=_tp_plan(cfg),
-        snapshot_json=snapshot_json(snap),
-        rules_passed=("x_signal_and", "permission", "direction_short"),
-        rules_failed=(),
-        extra={
-            "book": BOOK.value,
-            "x_signal_active": True,
-            "x_signal_kind": x_signal.kind,
-            "btc_regime": btc_regime.value,
-            "missing_data": list(x_signal.missing_data),
-        },
-    )
+    return evaluate_book(BOOK, snap, cfg, enabled=enabled)
 
 
 def _blocked(

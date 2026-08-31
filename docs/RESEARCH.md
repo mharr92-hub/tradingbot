@@ -1,72 +1,97 @@
-# Research books
+# Research books (V2 constitution)
 
 Paper / Python backtest candidates. Not live trading. Books are **OFF** unless you pass `--book` / `--all`.
+
+V2 does **not** discard the three books. It adds mandatory chronological gates (HTF, C1, C2, liquidation **flip**, RR>3, structural SL, data quality) on top of the locked direction policy.
 
 ## How to run
 
 ```bash
-# Each book separately (source of truth)
+# V2 constitution report (liq study / ablation / old vs V2; fail-closed if data missing)
+uv run -m src.cli.run_v2
+make v2
+
+# Each book separately (Python source of truth; V2 gates applied)
 uv run -m src.cli.run_books --book BTC_LONG
 uv run -m src.cli.run_books --book HYPE_LONG
 uv run -m src.cli.run_books --book ALT_SHORT
-
-# Combined paper report (still not a live portfolio)
 uv run -m src.cli.run_books --all
 
 # Historical HYPE vol-breakout path (REJECTED_GENERIC, not the research default)
 uv run -m src.cli.run_backtest --config config/strategy.yaml
+make legacy-backtest
 ```
 
-Fail-closed: if spread / slippage / funding are missing on a bar, that bar does not fill. `--inject-quality` is fixture/debug only.
+Fail-closed: missing spread / slippage / funding / liquidation / OI / L2 → no fill. `--inject-quality` is fixture/debug only. Missing liq is **not** treated as zero.
+
+## State machines
+
+BTC/HYPE LONG: `WAIT_HTF_BULL → WAIT_LONG_LIQUIDATION → WAIT_ABSORPTION_RECLAIM → WAIT_15M_CONFIRMATION → WAIT_5M_TRIGGER → VALIDATE_RISK_RR → PLACE_ENTRY_LADDER → MANAGE_POSITION → CLOSED`
+
+ALT SHORT: `WAIT_HTF_BEAR → WAIT_SHORT_SQUEEZE → WAIT_SHORT_LIQUIDATIONS → WAIT_EXHAUSTION_REJECTION → WAIT_15M_CONFIRMATION → WAIT_5M_TRIGGER → VALIDATE_RISK_RR → PLACE_ENTRY_LADDER → MANAGE_POSITION → CLOSED`
+
+Out-of-order or stale liquidation/confirm/trigger/pending → RESET. Liquidation magnitude alone never reaches `PLACE_ENTRY_LADDER`.
 
 ## Book A — BTC_LONG
 
-Hypothesis: 4h/1h trend continuation (EMA + market structure) gated by **BTC's own** 4h/1h regime UP. 5m/15m squeeze + relative volume = **trigger only**.
+Hypothesis: 4h must not strongly contradict long **and** 1h bullish; then long-liq flush near support → absorption/reclaim → C1+C2 → ladder. Squeeze/rvol = trigger only.
 
-- Direction: long only. Flat in CHOP/DOWN/UNKNOWN.
+- Direction: long only. Flat in CHOP/DOWN/UNKNOWN (permission matrix) and when V2 AND fails.
 - Benchmark: BTC buy-and-hold, unconditional drift, random entries, MA/trend hold, after costs.
-- Falsification: cannot beat buy-and-hold + random after costs on OOS with reported N; or depends on squeeze as the alpha source.
+- Falsification: cannot beat buy-and-hold + random after costs on OOS with reported N; or depends on squeeze or liq magnitude as the alpha source.
 
 ## Book B — HYPE_LONG
 
-Hypothesis: same long stack as BTC, **hard-gated by real BTC regime** (not HYPE 4h reused as BTC).
+Same long stack, **hard-gated by real BTC regime** (not HYPE 4h reused as BTC).
 
-- Direction: long only. Flat when BTC regime is not UP. Never short HYPE.
-- Liquidation clusters: collection/research only. Not an entry trigger.
-- Buyback: not an entry trigger. Optional sizing stub only if `buyback_strength` is present.
-- Benchmark: HYPE buy-and-hold / unconditional drift + random + costs. A long that only captures bull drift is **not** alpha.
-- Falsification: OOS does not beat buy-and-hold after costs, or edge disappears when BTC_UP gate is removed (i.e. it was just drift).
+- Liquidation **flip** is a mandatory confirmation, not an entry recipe.
+- Buyback is not an entry trigger.
+- Benchmark: HYPE buy-and-hold / drift / random + costs. Capturing bull drift is not alpha.
 
-## Book C — ALT_SHORT (`X_SIGNAL` v0)
+## Book C — ALT_SHORT_XYZ
 
 Universe: Hyperliquid cryptos **except** BTC, HYPE, ETH. Short only.
 
-`X_SIGNAL` is AND of existing indicators (no new RSI-style features):
+X_SIGNAL crowding (OI/funding + RS/BTC_DOWN + failed 1h + quality) is still required as a **component**. V2 **supersedes** crowding-only: add HTF bear, squeeze/exhaustion, **short-liq flip**, 15m C1, 5m C2, structural SL, net basket R>3.
 
-1. BTC regime DOWN (systemic) **OR** alt bottom-decile relative strength vs BTC (idiosyncratic)
-2. Crowding: OI elevated or rising (**not** the rejected standalone OI-divergence long mean-reversion recipe)
-3. Funding percentile high / positive (crowding input, not standalone alpha)
-4. Failed 1h structure (market structure + relative volume climax if available)
-5. Market-quality gate PASS (fail-closed if spread/slippage/funding missing)
+Illiquid names fail closed (min volume/OI/depth/spread/slippage).
 
-Without the AND → no trade.
+Explosive BTC bull vs ALT_SHORT is a **test** (`explosive_btc_bull_mode: report` in `config/v2.yaml`). Do not assume disable.
 
 ### Permission matrix (not an optimizer)
 
 | BTC regime | BTC_LONG | HYPE_LONG | ALT_SHORT |
 | --- | --- | --- | --- |
-| UP | allow | allow | idiosyncratic X_SIGNAL only |
+| UP | allow | allow | idiosyncratic XYZ + flip only |
 | CHOP / UNKNOWN | flat | flat | flat |
-| DOWN | flat | flat | systemic X_SIGNAL only; must beat **cash** |
+| DOWN | flat | flat | systemic XYZ + flip; must beat **cash** |
 
-### Data missing for alt-short
+BTC+HYPE longs are correlated. N alt shorts are not N independent bets (`src/v2/portfolio.py`). Existing risk caps are not raised.
 
-The current SQLite store is HYPE-centric (plus BTC/ETH 1h/4h for regime). Per-alt OI, funding, and L2 depth are typically **absent**. When they are missing, X_SIGNAL is a **gated stub**: it returns **no trades** and logs which fields are missing. It does not fake signals.
+### Data missing for alt-short / liq flip
 
-Benchmark for shorts: **CASH** (losing less than longs is not alpha) + random shorts + costs.
+SQLite is HYPE-centric (plus BTC/ETH 1h/4h). Typically **absent**: per-alt OI, funding, L2, liquidation history, alt 5m, BTC 5m.
 
-Falsification: N=0 because data is missing is **not** a passing result. If data exists and OOS does not beat cash after costs, reject the book.
+When missing, gates return **N=0** and log fields. That is **not** a passing result. Default recommendation: **RESEARCH MORE**.
+
+## Ladder / TP / SL
+
+- 3 preplanned entries (default 40/35/25; also 50/30/20 and 33/33/34). No martingale, no add-to-loser, no revenge/streak/confidence sizing, no FOMO chase.
+- Worst-case E1+E2+E3+costs ≤ max trade risk (existing cap, not raised).
+- 3 TPs mapped to structure/liquidity. Do not invent a fantasy TP3 to hit 3R.
+- NET basket R = Σ(weight_i * R_i) − costs > 3.0. Recalc WAE after fills.
+- SL is structural invalidation, exists before E1, **never widened**. BE-after-TP1 default OFF.
+
+## Process quality vs PnL
+
+A rule-perfect −1R is GOOD. A rule-breaking +5R is BAD. Track both (`src/v2/research.py`).
+
+## Recommendation classes
+
+`REJECT` / `RESEARCH MORE` / `PAPER-READY` / `SMALL-LIVE-READY`
+
+Never `SMALL-LIVE-READY` because in-sample PF > 1.5. Live stays OFF in this PR.
 
 ## Dual backtest contract
 
-See `research/tradingview/README.md`. Pine vs Python PF is valid only for price/volume ideas. This stack (OI/funding/liq/L2/X_SIGNAL) is Python-only.
+See `research/tradingview/README.md`. Pine vs Python PF is valid only for price/volume ideas. Liq/OI/funding/L2/X_SIGNAL/flip is Python-only.

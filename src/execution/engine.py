@@ -146,6 +146,7 @@ class Engine:
 
         stop_mult = float(_get(signal, "proposed_stop_atr_mult", 1.1 if side == "long" else 0.9))
         stop = plan_stop(asset, side, entry_price, atr, stop_mult)
+        _reject_constitution_violations(side, stop.trigger_price, risk_decision, market_snapshot, position_snapshot)
         signal_tp = _signal_tp_levels(signal)
         tp_levels = tuple(
             TPLadder(self.cfg).build(
@@ -315,6 +316,51 @@ class Engine:
         """Refuse the live top-level loop."""
 
         raise NotImplementedError("Live execution loop is disabled in Phase 1B Step 8")
+
+
+def _reject_constitution_violations(
+    side: str,
+    proposed_stop: Decimal,
+    risk_decision: Any,
+    market_snapshot: Any,
+    position_snapshot: Any,
+) -> None:
+    """V2: never widen SL; never martingale / revenge / streak / confidence sizing."""
+
+    from ..v2.ladder import reject_sl_widen
+
+    snapshot = _get(risk_decision, "snapshot", None) or {}
+    flags = (
+        "martingale",
+        "add_to_loser",
+        "revenge_sizing",
+        "size_from_streak",
+        "size_from_confidence",
+        "fomo_chase",
+    )
+    for flag in flags:
+        if bool(_get(snapshot, flag, False)) or bool(_get(risk_decision, flag, False)):
+            code = "NO_TRADE_REVENGE_SIZE" if "revenge" in flag or "streak" in flag or "confidence" in flag else "NO_TRADE_MARTINGALE"
+            if flag == "fomo_chase":
+                code = "NO_TRADE_SLIPPAGE"
+            raise ExecutionRejected(code)
+
+    current = _first_present(
+        market_snapshot,
+        position_snapshot,
+        snapshot if isinstance(snapshot, dict) else None,
+        keys=("current_stop", "stop_price"),
+        default=None,
+    )
+    if current is None:
+        return
+    try:
+        current_stop = Decimal(str(current))
+    except Exception:
+        return
+    reason = reject_sl_widen(side, current_stop, proposed_stop)
+    if reason is not None:
+        raise ExecutionRejected(reason.value)
 
 
 def _x_signal_active(signal: Any) -> bool:

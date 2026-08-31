@@ -6,6 +6,7 @@ from typing import Any
 
 from ...policy.permissions import BookId, authorize_book
 from ...signals.filters import SignalDecision
+from ...v2.evaluate import evaluate_book
 from .stack import long_continuation_decision, resolve_btc_regime
 
 BOOK = BookId.BTC_LONG
@@ -43,4 +44,4 @@ def check_btc_long(snap: Any, cfg: Any = None, *, enabled: bool = True) -> Signa
             rules_failed=("permission",),
             extra={"book": BOOK.value, "btc_regime": btc_regime.value},
         )
-    return long_continuation_decision(snap, asset="BTC", book=BOOK.value, btc_regime=btc_regime, cfg=cfg)
+    return evaluate_book(BOOK, snap, cfg, enabled=enabled)

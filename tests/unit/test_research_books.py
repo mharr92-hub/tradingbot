@@ -18,31 +18,11 @@ FOUR_HOUR_MS = 4 * 60 * 60 * 1000
 START = 1_700_000_000_000
 
 
+from tests.unit.v2_fixtures import v2_long_snap
+
+
 def _long_snap(asset: str, **overrides):
-    snap = {
-        "asset": asset,
-        "timestamp": START,
-        "price": 105,
-        "h1_ema20": 100,
-        "h1_ema50": 95,
-        "btc_trend_4h_up": True,
-        "btc_trend_1h_up": True,
-        "squeeze_released_up": True,
-        "rel_volume": 1.5,
-        "spread_bps": 2,
-        "slippage_est_bps": 5,
-        "funding": 0.0001,
-        "run_pct_5m": 0.01,
-        "confirmation_15m": {
-            "close": 104,
-            "ema20": 100,
-            "aligned_up": True,
-            "rejecting_breakout": False,
-            "rel_volume": 1.2,
-        },
-    }
-    snap.update(overrides)
-    return snap
+    return v2_long_snap(asset, **overrides)
 
 
 def _candles(asset: str, count: int = 200, interval: str = "5m", step: int = FIVE_MIN_MS) -> list[Candle]:
@@ -103,7 +83,7 @@ def test_quality_missing_blocks_book_entry() -> None:
     del snap["funding"]
     decision = check_btc_long(snap, enabled=True)
     assert not decision.fire
-    assert decision.invalidation_reason == "MARKET_QUALITY_MISSING"
+    assert decision.invalidation_reason in {"MARKET_QUALITY_MISSING", "NO_TRADE_DATA_STALE"}
 
 
 def test_rejected_generic_status_is_isolated() -> None:

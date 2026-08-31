@@ -16,15 +16,19 @@ books:
     asset: HYPE
     side: long
     btc_regime_gate: real_btc_4h_1h   # not HYPE 4h reused as BTC
-    liquidation_entries: false
+    liquidation_entries: false        # magnitude alone is never an entry
+    liquidation_flip_required: true   # V2 mandatory third signal
     buyback_is_entry: false
     benchmark: [buy_and_hold, unconditional_drift, random]
   ALT_SHORT:
+    alias: ALT_SHORT_XYZ
     universe_exclude: [BTC, HYPE, ETH]
     side: short
-    x_signal: v0_and
+    x_signal: v2_and_with_liquidation_flip
     benchmark: [cash, random_shorts]
-    fail_closed_if_oi_funding_depth_missing: true
+    fail_closed_if_oi_funding_depth_liq_missing: true
+
+constitution: config/v2.yaml
 
 rejected_generic:
   status: REJECTED_GENERIC

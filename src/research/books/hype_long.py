@@ -1,7 +1,7 @@
 """Book B — HYPE_LONG. Research/paper candidate. Not live trading.
 
 Hard-gated by REAL BTC 4h/1h regime, not HYPE's own 4h reused as BTC.
-Forced-flow / liquidation clusters stay collection-only.
+Liquidation magnitude alone is never an entry; V2 requires a chronological liquidation FLIP.
 Buyback is not an entry trigger (optional sizing stub if present).
 """
 
@@ -11,6 +11,7 @@ from typing import Any
 
 from ...policy.permissions import BookId, authorize_book
 from ...signals.filters import SignalDecision
+from ...v2.evaluate import evaluate_book
 from .stack import long_continuation_decision, resolve_btc_regime
 
 BOOK = BookId.HYPE_LONG
@@ -48,4 +49,4 @@ def check_hype_long(snap: Any, cfg: Any = None, *, enabled: bool = True) -> Sign
             rules_failed=("permission",),
             extra={"book": BOOK.value, "btc_regime": btc_regime.value, "liquidation_entries": False},
         )
-    return long_continuation_decision(snap, asset="HYPE", book=BOOK.value, btc_regime=btc_regime, cfg=cfg)
+    return evaluate_book(BOOK, snap, cfg, enabled=enabled)

@@ -245,12 +245,20 @@ class BookBacktest:
             missing.append("per_alt_open_interest")
         if alts and not funding_assets:
             missing.append("per_alt_funding")
-        if "per_alt_open_interest" in missing or "per_alt_funding" in missing or not alts:
+        liq_markets = _liquidation_markets(db_path)
+        if alts and not (liq_markets & set(alts)):
+            missing.append("per_alt_liquidations")
+        if (
+            "per_alt_open_interest" in missing
+            or "per_alt_funding" in missing
+            or "per_alt_liquidations" in missing
+            or not alts
+        ):
             return _empty_report(
                 "ALT_SHORT",
                 "ALT",
-                missing_data=missing or ["alt_oi_funding_depth"],
-                message="X_SIGNAL stub: per-alt OI/funding/depth missing; returning no trades",
+                missing_data=missing or ["alt_oi_funding_depth_liq"],
+                message="ALT_SHORT_XYZ stub: per-alt OI/funding/depth/liq missing; returning no trades",
             )
 
         usable = [asset for asset in alts if asset in oi_assets and asset in funding_assets]
@@ -539,6 +547,17 @@ def _list_assets(db_path: Path) -> list[str]:
     except sqlite3.Error:
         return []
     return [str(row[0]).upper() for row in rows]
+
+
+def _liquidation_markets(db_path: Path) -> set[str]:
+    if not db_path.exists():
+        return set()
+    try:
+        with sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True) as conn:
+            rows = conn.execute("SELECT DISTINCT market FROM liquidation_events").fetchall()
+    except sqlite3.Error:
+        return set()
+    return {str(row[0]).upper() for row in rows}
 
 
 def _assets_with_table(db_path: Path, table: str, assets: list[str]) -> set[str]:

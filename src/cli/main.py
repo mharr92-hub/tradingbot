@@ -87,6 +87,17 @@ def books(
 
 
 @app.command()
+def v2(
+    db_path: str = typer.Option("data/hype.db", "--db-path"),
+) -> None:
+    """Run the V2 constitution research report (paper only)."""
+
+    from .run_v2 import main as run_v2_main
+
+    raise typer.Exit(run_v2_main(["--db-path", db_path]))
+
+
+@app.command()
 def live() -> None:
     """Run live trading on mainnet (refused in Phase 1A/1B scaffold)."""
 
