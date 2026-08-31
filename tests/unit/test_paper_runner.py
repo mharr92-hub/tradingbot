@@ -1,4 +1,5 @@
 """Unit tests for paper-mode dry-run safety helpers."""
+
 from __future__ import annotations
 
 import json
@@ -213,7 +214,9 @@ def test_regime_index_guard_allows_matching_lengths(caplog) -> None:
         ("funding", MARKET_QUALITY_MISSING),
     ),
 )
-def test_market_quality_missing_fields_block_plan_and_journal(tmp_path, field: str, expected_reason: str) -> None:
+def test_market_quality_missing_fields_block_plan_and_journal(
+    tmp_path, field: str, expected_reason: str
+) -> None:
     snapshot = _market_quality_snapshot()
     snapshot.pop(field)
 
@@ -257,9 +260,11 @@ def test_market_quality_unsafe_values_block_plan_and_journal(
 
 
 def test_market_quality_unsafe_short_funding_blocks_plan_and_journal(tmp_path) -> None:
-    snapshot = _market_quality_snapshot(funding="-0.0001")
+    snapshot = _market_quality_snapshot(funding="-0.0001", asset="SOL", x_signal_active=True)
 
-    summary, payload, trade_count = _run_plan_case(tmp_path, snapshot, side="short", regime="BEAR")
+    summary, payload, trade_count = _run_plan_case(
+        tmp_path, snapshot, side="short", regime="BEAR", asset="SOL", extra={"x_signal_active": True}
+    )
 
     assert summary.planned_trades == 0
     assert summary.orders_placed == 0
@@ -287,6 +292,18 @@ def test_market_quality_kill_switch_blocks_plan_and_journal(monkeypatch, tmp_pat
     assert payload["kill_switch_reasons"] == ["heartbeat"]
     assert payload["candidate_confidence_score"] == 100.0
     assert payload["final_confidence_score"] == 100.0
+
+
+def test_hype_short_plan_rejected_by_direction_policy(tmp_path) -> None:
+    summary, payload, trade_count = _run_plan_case(
+        tmp_path, _market_quality_snapshot(), side="short", regime="BEAR"
+    )
+
+    assert summary.planned_trades == 0
+    assert summary.orders_placed == 0
+    assert trade_count == 0
+    assert payload["reason"] == "hype_short_forbidden"
+    assert summary.risk_blocks["direction_policy:hype_short_forbidden"] == 1
 
 
 def test_market_quality_valid_allows_plan_and_no_orders(tmp_path) -> None:
@@ -334,17 +351,19 @@ def test_market_quality_snapshot_populates_l2_and_funding() -> None:
 def test_foundation_data_snapshot_exposes_oi_funding_without_signal_use(tmp_path) -> None:
     with Store(tmp_path / "hype.db") as store:
         store.insert_open_interest(
-            OIPoint("HYPE", 1_000, Decimal("100"), source="HL_WS_ACTIVE_ASSET_CTX", snapshot_json='{"oi":"100"}')
+            OIPoint(
+                "HYPE", 1_000, Decimal("100"), source="HL_WS_ACTIVE_ASSET_CTX", snapshot_json='{"oi":"100"}'
+            )
         )
         store.insert_open_interest(
-            OIPoint("HYPE", 2_000, Decimal("125"), source="HL_WS_ACTIVE_ASSET_CTX", snapshot_json='{"oi":"125"}')
+            OIPoint(
+                "HYPE", 2_000, Decimal("125"), source="HL_WS_ACTIVE_ASSET_CTX", snapshot_json='{"oi":"125"}'
+            )
         )
         store.insert_funding(
             FundingPoint("HYPE", 1_000, Decimal("-0.0001"), source="HL_REST_FUNDING_HISTORY")
         )
-        store.insert_funding(
-            FundingPoint("HYPE", 2_000, Decimal("0.0002"), source="HL_WS_ACTIVE_ASSET_CTX")
-        )
+        store.insert_funding(FundingPoint("HYPE", 2_000, Decimal("0.0002"), source="HL_WS_ACTIVE_ASSET_CTX"))
 
         foundation = _foundation_data_snapshot(store, "HYPE", 2_500)
 
@@ -359,7 +378,9 @@ def test_foundation_data_snapshot_exposes_oi_funding_without_signal_use(tmp_path
     assert snapshot["liquidation_collector_status"]["collection_active"] == "NO"
     assert snapshot["liquidation_collector_status"]["total_events_collected"] == 0
     assert snapshot["liquidation_collector_status"]["collection_health"] == "complete_no_events_collected"
-    assert snapshot["liquidation_collector_status"]["readiness_for_future_liquidation_cluster_research"] is False
+    assert (
+        snapshot["liquidation_collector_status"]["readiness_for_future_liquidation_cluster_research"] is False
+    )
     assert snapshot["funding"] is None
     assert snapshot["oi_rising"] is False
     assert "liquidation_cluster" not in snapshot
@@ -580,8 +601,26 @@ def test_rest_fallback_persists_candles_and_marks_source(monkeypatch, tmp_path) 
     monkeypatch.setattr("src.cli.run_paper._evaluate_latest_candle", fake_evaluate)
     candles = [
         Candle("HYPE", "5m", 0, Decimal("10"), Decimal("11"), Decimal("9"), Decimal("10.5"), Decimal("100")),
-        Candle("HYPE", "5m", 300_000, Decimal("10.5"), Decimal("12"), Decimal("10"), Decimal("11"), Decimal("120")),
-        Candle("HYPE", "5m", 600_000, Decimal("11"), Decimal("13"), Decimal("10.8"), Decimal("12"), Decimal("150")),
+        Candle(
+            "HYPE",
+            "5m",
+            300_000,
+            Decimal("10.5"),
+            Decimal("12"),
+            Decimal("10"),
+            Decimal("11"),
+            Decimal("120"),
+        ),
+        Candle(
+            "HYPE",
+            "5m",
+            600_000,
+            Decimal("11"),
+            Decimal("13"),
+            Decimal("10.8"),
+            Decimal("12"),
+            Decimal("150"),
+        ),
     ]
     summary = PaperRunSummary(started=True, duration_seconds=60 * 60)
 
@@ -687,7 +726,10 @@ def test_rest_warmup_malformed_response_is_warning_not_indexerror(monkeypatch, t
             self.client = client
 
         def candles(self, asset: str, interval: str, start_ms: int, end_ms: int) -> list[object]:
-            return [{"s": "HYPE"}, SimpleNamespace(asset="BTC", interval="5m", open_ts_ms=0, o=1, h=1, l=1, c=1, v=1)]
+            return [
+                {"s": "HYPE"},
+                SimpleNamespace(asset="BTC", interval="5m", open_ts_ms=0, o=1, h=1, l=1, c=1, v=1),
+            ]
 
     monkeypatch.setattr("src.cli.run_paper.HyperliquidClient", FakeClient)
     monkeypatch.setattr("src.cli.run_paper.MarketData", MalformedMarketData)
@@ -735,7 +777,9 @@ def test_summary_dict_includes_feed_health_fields() -> None:
     assert payload["rest_warmup_ok"] is True
     assert payload["source_counts"] == {"REST_FALLBACK": 1}
     assert payload["liquidation_collector_status"]["collection_active"] == "YES"
-    assert payload["diagnostics"]["liquidation_collector_status"]["collection_health"] == "complete_collecting"
+    assert (
+        payload["diagnostics"]["liquidation_collector_status"]["collection_health"] == "complete_collecting"
+    )
 
 
 def test_paper_signal_evaluation_persists_confidence_telemetry(tmp_path) -> None:
@@ -753,7 +797,14 @@ def test_paper_signal_evaluation_persists_confidence_telemetry(tmp_path) -> None
         side="short",
         confidence=87.5,
         reason_codes=("regime:bear", "confirmation_15m_short", "volume_confirmation"),
-        rules_passed=("regime_allowed", "downside_breakdown", "trend_filter", "bearish_structure", "confirmation_15m", "volume_confirmation"),
+        rules_passed=(
+            "regime_allowed",
+            "downside_breakdown",
+            "trend_filter",
+            "bearish_structure",
+            "confirmation_15m",
+            "volume_confirmation",
+        ),
     )
     snapshot = _snapshot()
 
@@ -767,7 +818,9 @@ def test_paper_signal_evaluation_persists_confidence_telemetry(tmp_path) -> None
             boot_id="paper",
             ts_ms=1_000,
         )
-        row = store.conn.execute("SELECT snapshot_json FROM journal WHERE reason = ?", ("signal_evaluated",)).fetchone()
+        row = store.conn.execute(
+            "SELECT snapshot_json FROM journal WHERE reason = ?", ("signal_evaluated",)
+        ).fetchone()
 
     persisted = json.loads(row["snapshot_json"])
     assert persisted["event_schema"] == "paper_signal_confidence_v1"
@@ -784,7 +837,12 @@ def test_paper_signal_evaluation_persists_confidence_telemetry(tmp_path) -> None
     assert persisted["signals"]["long"]["confidence_components"]["trend_alignment"]["pass"] is False
     assert "blocked:trend_filter_failed" in persisted["signals"]["long"]["rejection_reason_codes"]
     assert persisted["confidence_components"]["confirmation_15m"]["pass"] is True
-    assert persisted["timeframe_stack"] == {"execution": "5m", "confirmation": "15m", "trend": "1h", "regime": "4h"}
+    assert persisted["timeframe_stack"] == {
+        "execution": "5m",
+        "confirmation": "15m",
+        "trend": "1h",
+        "regime": "4h",
+    }
     assert persisted["timeframe_stack_snapshot"]["confirmation_15m"]["close"] == "58.0"
 
 
@@ -806,7 +864,9 @@ def test_confidence_statistics_report_reads_signal_and_planned_trade_telemetry()
         rules_failed=("trend_filter",),
     )
     snapshot = _snapshot()
-    signal_payload = build_signal_evaluation_payload("BEAR", long_decision, short_decision, snapshot, snapshot)
+    signal_payload = build_signal_evaluation_payload(
+        "BEAR", long_decision, short_decision, snapshot, snapshot
+    )
     plan_payload = build_execution_plan_payload(
         SimpleNamespace(
             asset="HYPE",
@@ -847,6 +907,8 @@ def _run_plan_case(
     *,
     side: str = "long",
     regime: str = "BULL",
+    asset: str = "HYPE",
+    extra: dict[str, object] | None = None,
 ) -> tuple[PaperRunSummary, dict[str, object], int]:
     cfg = _market_quality_cfg()
     summary = PaperRunSummary(started=True, duration_seconds=60)
@@ -857,6 +919,8 @@ def _run_plan_case(
         reason_codes=(f"regime:{regime.lower()}",),
         rules_passed=("regime_allowed",),
         snapshot=snapshot,
+        asset=asset,
+        extra=extra,
     )
 
     with Store(tmp_path / "hype.db") as store:
@@ -891,7 +955,7 @@ def _market_quality_snapshot(**updates: object) -> dict[str, object]:
             "funding": "0.0001",
         }
     )
-    snapshot.update(updates)
+    snapshot.update({key: value for key, value in updates.items() if key != "x_signal_active"})
     return snapshot
 
 
@@ -927,11 +991,13 @@ def _decision(
     rules_passed: tuple[str, ...] = (),
     rules_failed: tuple[str, ...] = (),
     snapshot: dict[str, object] | None = None,
+    asset: str = "HYPE",
+    extra: dict[str, object] | None = None,
 ) -> SignalDecision:
     resolved_snapshot = _snapshot() if snapshot is None else snapshot
     return SignalDecision(
         fire=fire,
-        asset="HYPE",
+        asset=asset,
         side=side,
         timestamp=1_000,
         regime="BEAR",
@@ -943,6 +1009,7 @@ def _decision(
         snapshot_json=json.dumps(resolved_snapshot, default=str),
         rules_passed=rules_passed,
         rules_failed=rules_failed,
+        extra=extra,
     )
 
 

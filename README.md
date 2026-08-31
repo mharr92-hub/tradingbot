@@ -11,6 +11,8 @@ Hyperliquid HYPE volatility trading bot. Long-biased asymmetric perp strategy wi
 | File | Contents |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System overview, startup flow, runtime state machine, full module signatures, SQLite schema, logging standard, testing strategy |
+| [docs/POLICY.md](docs/POLICY.md) | **Locked direction policy** (BTC/HYPE long-only, ETH no-trade, alt shorts only with X_SIGNAL). Paper-only. |
+| [docs/RESEARCH.md](docs/RESEARCH.md) | Three research books (`BTC_LONG`, `HYPE_LONG`, `ALT_SHORT`), X_SIGNAL, how to run Python backtests |
 | [DEPLOY.md](DEPLOY.md) | VPS setup, `pyproject.toml`, `.env.example`, `Dockerfile`, `docker-compose.yml`, volume layout, first deploy |
 | [RUNBOOK.md](RUNBOOK.md) | Daily ops, deploy, rollback, upgrade, panic shutdown, common incidents, recovery from PANIC |
 
@@ -237,6 +239,12 @@ uv run -m src.cli.run_backtest \
     --config config/strategy.yaml \
     --start 2025-01-01 --end 2026-05-01 \
     --configs A,B,C
+
+# Research books (Python source of truth; paper only — see docs/RESEARCH.md)
+uv run -m src.cli.run_books --book BTC_LONG
+uv run -m src.cli.run_books --book HYPE_LONG
+uv run -m src.cli.run_books --book ALT_SHORT
+uv run -m src.cli.run_books --all
 
 # Paper trading (testnet)
 HL_MODE=testnet uv run -m src.cli.run_paper

@@ -1,4 +1,5 @@
 """Typer CLI entry point for hype-vol-bot."""
+
 from __future__ import annotations
 
 import typer
@@ -47,10 +48,14 @@ def backtest(
 
 @app.command()
 def paper(
-    duration_seconds: int = typer.Option(300, "--duration-seconds", help="Bounded paper duration, max 21600s"),
+    duration_seconds: int = typer.Option(
+        300, "--duration-seconds", help="Bounded paper duration, max 21600s"
+    ),
     mode: str = typer.Option("mainnet", "--mode", help="Read-only market-data mode: mainnet or testnet"),
     log_path: str = typer.Option("logs/paper_dry_run.log", "--log-path", help="Paper run log path"),
-    summary_path: str = typer.Option("logs/paper_dry_run_summary.md", "--summary-path", help="Paper run summary path"),
+    summary_path: str = typer.Option(
+        "logs/paper_dry_run_summary.md", "--summary-path", help="Paper run summary path"
+    ),
 ) -> None:
     """Run paper mode with read-only market data and planned orders only."""
 
@@ -64,6 +69,21 @@ def paper(
     if summary.errors:
         typer.echo(f"Errors: {len(summary.errors)}")
         raise typer.Exit(code=1)
+
+
+@app.command()
+def books(
+    book: str = typer.Option("all", "--book", help="BTC_LONG, HYPE_LONG, ALT_SHORT, or all"),
+    db_path: str = typer.Option("data/hype.db", "--db-path"),
+) -> None:
+    """Run the Python source-of-truth research-book backtest (paper only)."""
+
+    from .run_books import main as run_books_main
+
+    argv = ["--db-path", db_path]
+    if book:
+        argv.extend(["--book", book])
+    raise typer.Exit(run_books_main(argv))
 
 
 @app.command()

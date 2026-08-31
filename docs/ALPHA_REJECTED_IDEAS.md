@@ -2,7 +2,11 @@
 
 Scope: research tracking only. This document does not create signals, change strategy logic, tune risk, enable trading, or place orders.
 
-Last updated: `2026-06-15 UTC`
+Last updated: `2026-08-31 UTC`
+
+The locked direction policy and the three research books are documented in
+[`docs/POLICY.md`](POLICY.md) and [`docs/RESEARCH.md`](RESEARCH.md). The historical
+HYPE 5m vol-breakout path is isolated as `REJECTED_GENERIC` and is not the research default.
 
 ## Rejected For Promotion
 

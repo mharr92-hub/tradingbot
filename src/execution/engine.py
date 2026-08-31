@@ -2,6 +2,7 @@
 
 Phase 1B Step 8 builds order lifecycle plans only. It never sends live orders.
 """
+
 from __future__ import annotations
 
 import json
@@ -10,6 +11,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from ..exchange.orders import OrderManager, PlannedOrder, TPLevel
+from ..policy.direction import authorize
 from .stops import StopPlan, plan_stop, plan_trailing_stop
 from .tp import TPLadder
 
@@ -127,6 +129,10 @@ class Engine:
             raise ExecutionRejected(_risk_reason(risk_decision))
 
         asset = str(_first_present(signal, market_snapshot, keys=("asset",), default="HYPE"))
+        policy = authorize(asset, side, x_signal_active=_x_signal_active(signal))
+        if not policy.allowed:
+            raise ExecutionRejected(f"direction_policy:{policy.reason}")
+
         size = _risk_size(risk_decision)
         if size <= 0:
             raise ExecutionRejected("risk size must be positive")
@@ -161,7 +167,9 @@ class Engine:
         )
         stop_order = order_planner.plan_reduce_only_stop(exit_side, size, stop.trigger_price)
         tp_orders = tuple(order_planner.plan_tp_ladder(list(tp_levels), exit_side, size))
-        pyramid = self._pyramid_plan(signal, risk_decision, market_snapshot, position_snapshot, asset, side, size, atr)
+        pyramid = self._pyramid_plan(
+            signal, risk_decision, market_snapshot, position_snapshot, asset, side, size, atr
+        )
 
         reasons = [
             *_reason_codes(signal),
@@ -170,6 +178,7 @@ class Engine:
             "exits:reduce_only_planned",
             "exchange_stop_required_future",
             "phase:planning_only",
+            f"direction_policy:{policy.reason}",
         ]
         if bool(_get(signal, "crash_short", False)):
             reasons.append("crash_short_tp_plan")
@@ -225,9 +234,16 @@ class Engine:
         original = _decimal(_first_present(pos, risk_decision, keys=("original_size", "size"), default=size))
         current = _decimal(_first_present(pos, risk_decision, keys=("current_size", "size"), default=size))
         max_exposure = original * Decimal("1.5")
-        unrealized_r = float(_first_present(pos, market_snapshot, keys=("unrealized_r", "unrealized_profit_r"), default=0))
+        unrealized_r = float(
+            _first_present(pos, market_snapshot, keys=("unrealized_r", "unrealized_profit_r"), default=0)
+        )
         reference = _decimal(
-            _first_present(pos, market_snapshot, keys=("highest_close", "current_price", "price", "entry_price"), default=0)
+            _first_present(
+                pos,
+                market_snapshot,
+                keys=("highest_close", "current_price", "price", "entry_price"),
+                default=0,
+            )
         )
 
         if unrealized_r <= 1.0:
@@ -299,6 +315,20 @@ class Engine:
         """Refuse the live top-level loop."""
 
         raise NotImplementedError("Live execution loop is disabled in Phase 1B Step 8")
+
+
+def _x_signal_active(signal: Any) -> bool:
+    extra = _get(signal, "extra", None) or {}
+    if isinstance(extra, dict) and extra.get("x_signal_active"):
+        return True
+    raw = _get(signal, "snapshot_json", "")
+    if not raw:
+        return False
+    try:
+        payload = json.loads(str(raw)) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return False
+    return bool(isinstance(payload, dict) and payload.get("x_signal_active"))
 
 
 def _planner_for(asset: str, orders: Any) -> Any:

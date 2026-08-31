@@ -4,7 +4,8 @@ sync:       ; uv sync
 init:       ; uv run scripts/init_db.py
 backfill:   ; uv run scripts/seed_backfill.py --days 180
 
-backtest:   ; uv run -m src.cli.run_backtest --config config/strategy.yaml --configs A,B,C
+backtest:   ; uv run -m src.cli.run_books --all
+legacy-backtest: ; uv run -m src.cli.run_backtest --config config/strategy.yaml --configs A,B,C
 paper:      ; HL_MODE=testnet uv run -m src.cli.run_paper
 live:       ; HL_MODE=mainnet uv run -m src.cli.run_live
 dash:       ; uv run streamlit run src/dashboard/app.py
