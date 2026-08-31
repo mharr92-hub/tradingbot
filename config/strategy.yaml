@@ -1,0 +1,111 @@
+# Strategy parameters for HYPE volatility bot. Phase 1B aggressive profile.
+# Identity: HYPE-only 5m volatility breakout/scalp-intraday strategy.
+# Timeframes: 5m execution, 15m confirmation, 1h trend filter, 4h regime filter.
+# Execution: market entries are slippage-sensitive; exits use limit/trigger orders where applicable.
+# Macro/event risk: reduce computed size by 50%.
+# Edit + redeploy to change (never via dashboard).
+
+identity:
+  asset_scope: HYPE_ONLY
+  primary_engine: 5m_volatility_breakout
+  timeframe_stack:
+    execution: 5m
+    confirmation: 15m
+    trend: 1h
+    regime: 4h
+  holding_style: scalp_intraday
+  expected_hold_minutes: [5, 720]
+  no_asset_rotation: true
+  entry_execution: market
+  exit_execution: limit_and_trigger_where_applicable
+  macro_event_size_multiplier: 0.50
+
+asset: HYPE-PERP
+entry_tf: 5m
+confirmation_tf: 15m
+trend_tf: 1h
+regime_tf: 4h
+
+indicators:
+  ema: [20, 50, 200]
+  atr_period: 14
+  bb:
+    period: 20
+    mult: 2.0
+  kc:
+    period: 20
+    mult: 1.5
+  vol_ma: 34
+  squeeze_min_bars: 4
+
+regime:
+  weights:
+    structure: 0.40
+    btc_alignment: 0.30
+    vol_expansion: 0.20
+    buyback: 0.10
+  thresholds:
+    strong_bull_min: 72
+    bull_min: 52
+    chop_band: [32, 52]
+    bear_max: 32
+  risk_off_triggers:
+    btc_dd_24h: -0.04
+    hype_liq_cluster_usd_1h: 6000000
+    major_macro_event: true
+  macro_event:
+    enabled: true
+    size_multiplier: 0.50
+  strong_bull_structure_gate: 65
+  bear_structure_gate: 28
+  short_activation:
+    allowed_regimes: [BEAR]
+    require_risk_off: true
+    btc_dd_24h_max: -0.04
+    structure_max: 28
+    size_multiplier: 0.40
+
+filters:
+  rel_vol_long: 1.15
+  rel_vol_short: 1.75
+  funding_long_max: 0.0007
+  funding_short_min: 0.0
+  oi_delta_long_min: 0.002
+  spread_bps_max: 7
+  depth_top5_mult: 3
+  max_pct_above_h1_ema20: 0.10
+  max_pct_above_h1_ema50: 0.18
+  parabolic_lookback_bars_5m: 10
+  parabolic_max_5m_run_pct: 0.08
+
+stops:
+  # Tighter stops and faster take-profits fit the scalp/intraday identity.
+  # Leverage still must be derived from risk, ATR stop distance, capital stage, and regime caps.
+  long_sl_atr_mult: 1.1
+  short_sl_atr_mult: 0.9
+  long_tp:
+    - { R: 0.6, frac: 0.50 }
+    - { R: 1.2, frac: 0.35 }
+    - { R: 2.0, frac: 0.15 }
+  long_trail_atr_mult: 1.0
+  short_tp:
+    - { R: 0.5, frac: 0.70 }
+    - { R: 1.0, frac: 0.30 }
+  short_trail_atr_mult: 0.8
+  long_time_stop_h: 12
+  short_time_stop_h: 4
+  parabolic:
+    enabled: true
+    require_atr_stop: true
+    long_sl_atr_mult: 0.9
+    max_risk_multiplier: 0.75
+    first_take_profit_r: 0.5
+    trail_atr_mult: 0.8
+
+execution:
+  # Market-entry/slippage sensitivity: entries chase 5m breakouts, so poor
+  # spread/depth/slippage should block or shrink trades before execution.
+  entry_order_type: market
+  exit_order_types: [limit, trigger]
+  max_slippage_bps: 20
+  cloid_required: true

@@ -1,0 +1,77 @@
+name: hype-vol-bot
+
+services:
+  engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hype-vol-bot:latest
+    container_name: hvb-engine
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - BOOT_ID=${BOOT_ID:-}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config:ro
+    stop_grace_period: 30s
+    init: true
+    deploy:
+      resources:
+        limits:
+          cpus: "3.0"
+          memory: 5G
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "14"
+
+  dashboard:
+    image: hype-vol-bot:latest
+    container_name: hvb-dashboard
+    restart: unless-stopped
+    depends_on:
+      - engine
+    env_file:
+      - .env
+    command:
+      - "uv"
+      - "run"
+      - "streamlit"
+      - "run"
+      - "src/dashboard/app.py"
+      - "--server.port=8501"
+      - "--server.address=0.0.0.0"
+      - "--server.headless=true"
+      - "--browser.gatherUsageStats=false"
+    volumes:
+      - ./data:/app/data:ro
+      - ./logs:/app/logs:ro
+      - ./config:/app/config:ro
+    ports:
+      - "127.0.0.1:8501:8501"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 2G
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  housekeeping:
+    image: hype-vol-bot:latest
+    container_name: hvb-housekeeping
+    restart: "no"
+    profiles: ["cron"]
+    env_file:
+      - .env
+    command: ["uv", "run", "python", "scripts/housekeeping.py"]
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs

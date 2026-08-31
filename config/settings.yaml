@@ -1,0 +1,102 @@
+# Bot mode + risk caps. Phase 1B aggressive profile.
+# Strategy identity: HYPE-only 5m volatility breakout/scalp-intraday bot.
+# Filters: 1h trend filter and 4h regime filter. No asset rotation.
+# Trading logic is not implemented here; these values are config intent only.
+
+mode: paper        # paper | live
+asset: HYPE        # HYPE-only scope
+max_open_positions: 1
+
+profile:
+  personality: aggressive
+  accepts_bigger_swings: true
+  strategy_style: 5m_volatility_breakout_scalp_intraday
+  holding_style: scalp_intraday
+  expected_hold_minutes: [5, 720]
+  primary_timeframe: 5m
+  trend_filter_timeframe: 1h
+  regime_filter_timeframe: 4h
+  no_asset_rotation: true
+  starting_capital_ladder_usd: [100, 1000, 10000]
+  max_drawdown_tolerance_pct: 0.30
+  live_profit_factor_min: 1.50
+  live_profit_factor_ideal_band: [1.45, 1.70]
+  trade_frequency_bias: higher_frequency_accepted
+
+risk:
+  # Leverage is derived at sizing time from risk %, stop distance, capital stage, and regime.
+  # These values are hard ceilings, not targets. The risk engine must never increase size
+  # just to hit a leverage number.
+  capital_stage_leverage:
+    - stage_usd: 100
+      max_leverage_normal: 2
+      max_leverage_aggressive: 3
+      max_leverage_parabolic: 3
+    - stage_usd: 1000
+      max_leverage_normal: 3
+      max_leverage_aggressive: 5
+      max_leverage_parabolic: 5
+    - stage_usd: 10000
+      max_leverage_normal: 5
+      max_leverage_aggressive: 5
+      max_leverage_parabolic: 10
+  max_leverage: 5
+  parabolic_max_leverage: 10
+  parabolic_10x_min_capital_usd: 10000
+
+  long_risk_pct:
+    STRONG_BULL: 0.018
+    BULL: 0.0125
+    CHOP: 0.006
+  short_risk_pct: 0.003
+  short_size_multiplier: 0.40
+  # Major macro/event risk rule: reduce computed position size by 50%.
+  macro_event_size_multiplier: 0.50
+  daily_loss_pct: 0.06
+  weekly_loss_pct: 0.15
+  max_account_drawdown_pct: 0.30
+  max_consec_losses: 5
+  cooldown_after_loss_min: 15
+  max_trades_24h: 14
+  min_gap_between_entries_min: 10
+  max_daily_vol_budget: 4.5
+  vol_norm_lookback_days: 30
+  vol_budget_resets_at_utc: "00:00"
+
+# Dynamic risk scaling: earn higher allocation through realized performance.
+# PF target remains 1.50 minimum live; the ideal operating band accepts 1.45-1.70
+# when trade frequency is materially higher and drawdown remains within tolerance.
+dynamic_risk:
+  enabled: true
+  lookback_trades: 50
+  thresholds:
+    - pf_min: 1.35
+      pf_max: 1.50
+      risk_multiplier: 0.60
+    - pf_min: 1.50
+      pf_max: 1.70
+      risk_multiplier: 0.85
+    - pf_min: 1.70
+      pf_max: null
+      risk_multiplier: 1.00
+  default_risk_multiplier: 0.35
+  scale_down_trigger_dd: -10.0
+  scale_down_factor: 0.65
+  recompute_interval_trades: 5
+
+kill_switch:
+  # Market-entry/slippage sensitivity: 5m breakouts use market entries, so
+  # spread, slippage, and 1m gap checks are hard risk controls.
+  spread_bps_max: 7
+  slippage_est_bps_max: 20
+  api_latency_max_ms: 60000
+  ws_age_max_s: 60
+  max_gap_pct_1m: 0.04
+
+heartbeat:
+  interval_s: 30
+  max_age_s: 90
+
+reconcile:
+  interval_loops: 1
+  require_stop_on_open_position: true

@@ -1,0 +1,52 @@
+# Backtest optimization gates for the finalized strategy identity.
+# Scope: HYPE-only 5m volatility breakout/scalp-intraday strategy.
+# Filters: 1h trend filter and 4h regime filter. No asset rotation.
+# Execution assumption: market entries are slippage-sensitive; exits use limit/trigger orders.
+# Macro/event risk assumption: computed size is reduced by 50%.
+
+objective:
+  primary: oos_profit_factor
+  strategy_identity:
+    asset_scope: HYPE_ONLY
+    primary_timeframe: 5m
+    trend_filter_timeframe: 1h
+    regime_filter_timeframe: 4h
+    holding_style: scalp_intraday
+    expected_hold_minutes: [5, 720]
+    entry_execution: market
+    exit_execution: limit_and_trigger_where_applicable
+    no_asset_rotation: true
+    macro_event_size_multiplier: 0.50
+  live_targets:
+    profit_factor_min: 1.50
+    profit_factor_ideal_band: [1.45, 1.70]
+    max_drawdown_tolerance: 0.30
+  hard_gates:
+    oos_profit_factor_min: 1.50
+    oos_max_drawdown_max: 0.30
+    oos_trade_count_min: 120
+    is_oos_pf_ratio_max: 1.8
+    trade_freq_per_week: [5, 18]
+  tiebreaker:
+    - oos_trade_count
+    - sortino
+    - oos_max_drawdown
+    - calmar
+  do_not_optimize:
+    - cagr
+    - total_return
+    - leverage_target
+    - asset_rotation
+
+walk_forward:
+  train_months: 6
+  test_months: 1
+  step_months: 1
+
+configs:
+  - name: A
+    description: HYPE-only aggressive 5m breakout long-primary scalp/intraday
+  - name: B
+    description: HYPE-only aggressive 5m breakout with smaller risk-off shorts
+  - name: C
+    description: HYPE-only symmetric long/short baseline comparison only

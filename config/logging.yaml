@@ -1,0 +1,24 @@
+# structlog configuration. See ARCHITECTURE.md § 6 for the standard.
+
+version: 1
+level: INFO
+rotation_mb: 50
+retention_days: 30
+json: true
+
+processors:
+  - timestamper
+  - add_log_level
+  - stack_info_renderer
+  - format_exc_info
+  - json_renderer
+
+fields_always_present:
+  - ts
+  - level
+  - event
+  - module
+  - line
+  - boot_id
+  - trace_id
+  - error_id
