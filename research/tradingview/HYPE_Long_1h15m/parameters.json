@@ -1,0 +1,17 @@
+{
+  "stack": "htf_1h_exec_15m",
+  "symbol": "HYPE",
+  "side": "long",
+  "trend_tf": "60",
+  "trade_tf": "15",
+  "htf_trend": "1h_ema20_gt_ema50_and_close_ge_ema20",
+  "entry_15m": "close_ge_ema20_and_continuation_or_reclaim",
+  "rel_vol_15m_long": 1.0,
+  "stop": "last_15m_swing_low",
+  "never_widen_sl": true,
+  "tp_r": [1.5, 3.0, 5.0],
+  "tp_weights_pct": [40, 35, 25],
+  "commission_pct": 0.045,
+  "process_orders_on_close": true,
+  "live_execution": false
+}

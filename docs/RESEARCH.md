@@ -97,4 +97,4 @@ Never `SMALL-LIVE-READY` because in-sample PF > 1.5. Live stays OFF in this PR.
 
 ## Dual backtest contract
 
-See `research/tradingview/README.md`. Pine vs Python PF is valid only for price/volume ideas. Liq/OI/funding/L2/X_SIGNAL/flip is Python-only.
+See `research/tradingview/README.md`. Pine vs Python PF is valid only for the **price/volume** `htf_1h_exec_15m` stack (`BTC_Long_1h15m` / `HYPE_Long_1h15m`). Liq/OI/funding/L2/X_SIGNAL/flip is Python-only.
